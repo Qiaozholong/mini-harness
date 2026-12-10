@@ -410,3 +410,9 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 6. 默认示例不联网（无 key 也退出 0）、不改动仓库的 `memory/` `tools/` `logs/`
 
 两个脚本都在系统临时目录里跑，不污染仓库。
+
+## 许可
+
+[MIT](LICENSE) © 2026 Qiaozholong
+
+仓库里不含任何密钥：`.env` 被 `.gitignore` 挡住，`logs/`、`memory/`、`workspace/` 都是运行时生成。
