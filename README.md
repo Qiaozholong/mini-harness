@@ -20,11 +20,11 @@
 
 | 项 | 值 |
 |---|---|
-| 文件 | 33 个（代码 15 + 库入口 1 + 配置/文档 6 + 测试 3 + 示例 5 + 工具与知识库样例 3） |
-| 行数 | 4169 行：代码+测试+示例 3800、文档与知识库样例 369 |
+| 文件 | 34 个（代码 15 + 库入口 1 + 配置/文档 6 + 测试 4 + 示例 5 + 工具与知识库样例 3） |
+| 行数 | 4582 行：代码+测试+示例 4169、文档与知识库样例 413 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 28 项（15 自测 + 7 A/B 验收 + 6 批量验收），均无需 API key |
+| 自测项 | 37 项（15 自测 + 7 A/B + 6 批量 + 9 结果语义），均无需 API key |
 | 轨迹事件类型 | 10 种（`run_start` / `request` / `assistant` / `tool_result` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -38,7 +38,9 @@
 | 黑盒工具（声明式 JSON） | **已实测** | `order_query` 延迟 300–900ms，`{{orderId}}` 回填正确 |
 | 黑盒工具（JS 模块） | **已实测** | `weather_lookup` 每次实测 700–755ms |
 | 运行期注册工具 | 仅自测 | `tool_create` → 落盘 `tools/*.json` → 同进程立即可调 |
-| 失败注入 `failRate` | 仅自测 | 失败体原样回灌，循环不中断 |
+| 失败注入 `failRate` | 仅自测 | 失败体原样回灌；注入故障与调用异常已分开统计（E 项验收 ①⑨） |
+| 结果语义拆分 | **已实测** | `callOk` / `inducedFault` / `content` / `environment` 四维，见「结果语义」 |
+| 声明式返回体扩展 | **已实测** | `sequence`（按调用轮换）/ `literalResponse` / `responseFile` / `onExhausted`（E 项验收 ③–⑧） |
 | `http` 真连模式 | **未验证** | 代码在，但没对着真服务跑过 |
 | 出口指标（次数 / CoT / 输出） | **已实测** | `--json` 与 `h.run()` 两条路径都取到 |
 | 思维链 `reasoning_content` | **已实测** | 仅 `deepseek-reasoner`，单次运行抓到 2 段 |
@@ -111,6 +113,7 @@
 | `0.2.0` | 库入口 `createHarness` / `runOnce`、出口指标 `metrics`、`--json`、REPL `/stats`、库接入示例、自测 15 项 |
 | `0.3.0` | 实验能力：输入控制（`system` / `messages` / 工具白名单 / 关内置工具、记忆召回、知识库索引）、`afterTool` 干预点、`maxModelCalls` 预算、`logRequests` 完整请求日志；轨迹新增 `request` 事件与 `tool_call_id` / `raw_content` / `intervened` 字段；示例 `temperature-ab.mjs` + 验收 `ab-acceptance.mjs`；自测共 22 项 |
 | `0.4.0` | 可复现随机源 `src/random.mjs`（seed 记进轨迹与结果）、黑盒延迟与失败注入受种子控制、批量 A/B `examples/batch-ab.mjs`（配对样本、未触发干预样本单列、输出 `trials.json` + `manifest.json`）、验收 `batch-acceptance.mjs`；自测共 28 项 |
+| `0.5.0` | 接口语义澄清（E 项）：工具结果拆成 `callOk` / `inducedFault` / `content` / `environment` 四维 + `outcome` 枚举，`toolStats` 与轨迹同步拆分；声明式工具新增 `sequence` / `onExhausted` / `literalResponse` / `responseFile`（`response` 数组的 round 轮换语义保持不变，配置冲突会被拒绝并记录）；README 补术语约定与 session/run/round/reset 语义；验收 `outcome-acceptance.mjs`；自测共 37 项 |
 
 重新验证：
 
@@ -118,6 +121,7 @@
 node test/selftest.mjs                                        # 15 项，无需 key
 node test/ab-acceptance.mjs                                   # 7 项 A/B 验收，无需 key
 node test/batch-acceptance.mjs                                # 6 项批量验收，无需 key
+node test/outcome-acceptance.mjs                              # 9 项结果语义验收，无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
 node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
 node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
@@ -136,6 +140,7 @@ cp .env.example .env      # 填入 DEEPSEEK_API_KEY；不填也能跑离线自�
 node test/selftest.mjs    # 15 项，不需要 key：假模型跑通全链路
 node test/ab-acceptance.mjs   # 7 项 A/B 验收，不需要 key
 node test/batch-acceptance.mjs   # 6 项批量验收，不需要 key
+node test/outcome-acceptance.mjs # 9 项结果语义验收，不需要 key
 npm start -- "查一下订单 A1001，并把我的对账偏好记下来"
 npm run repl              # 交互模式，跨轮保留历史
 npm run ab                # 离线 A/B 温度对照
@@ -252,11 +257,11 @@ node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（�
 | `rounds` / `durationMs` / `llmCalls` | 轮次、耗时、模型调用次数 |
 | `budget` | `{ limit, used, remaining }`；未设 `maxModelCalls` 时为 `null` |
 | `answer` | 终局回答文本 |
-| `toolStats` | **工具使用次数**：`[{ tool, calls, ok, fail, avgMs, totalMs }]`，按次数降序 |
+| `toolStats` | **工具使用次数**：`[{ tool, calls, ok, fail, callFailed, inducedFaults, outcomes, avgMs, totalMs }]`，按次数降序 |
 | `thinking` | **思维链**：`[{ round, source, text }]` |
 | `outputs` | **模型输出**：`[{ round, content }]`（非空文字才记） |
 | `decisions` | 工具选择序列：`[{ round, toolCalls:[{ tool, args }] }]` |
-| `toolCalls` | 每次调用明细：`{ round, tool, ok, elapsedMs, args, content, rawContent, intervened }`；`content` 是回灌给模型的，`rawContent` 是干预前的原始返回 |
+| `toolCalls` | 每次调用明细：`{ round, tool, ok, outcome, callOk, inducedFault, environment, elapsedMs, args, content, rawContent, intervened }`；`content` 是回灌给模型的，`rawContent` 是干预前的原始返回 |
 | `intervenedCount` | 本次 run 中被干预改写的工具结果条数 |
 | `usage` | `{ prompt, completion, total, cached }`（`cached` 是命中缓存的输入 token） |
 | `traceFile` / `runId` | 该次运行的轨迹文件 |
@@ -281,6 +286,41 @@ node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（�
 所以 `deepseek-chat` 的「思维链」实际是 `decisions` + `outputs`；要真 CoT 就换 `DEEPSEEK_MODEL=deepseek-reasoner`。
 
 CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结构化的 `lastRun`（适合脚本/cron），REPL 里 `/stats` 看累计。
+
+### 结果语义（四个正交维度）
+
+以前一个 `ok` 同时背「调用成功 / 注入故障 / 工具自报失败」三种锅，现在拆开：
+
+| 字段 | 含义 | 谁能判定 |
+|---|---|---|
+| `callOk` | 这次调用有没有在 harness 层出错（传输异常、解析异常） | harness |
+| `inducedFault` | 是否 `failRate` 主动注入的故障（不是工具坏了，是实验设的） | harness |
+| `content` | 工具自报的结果，不透明字符串 | 只有工具自己知道，harness 不解释 |
+| `environment` | 环境是否真的改变 | **永远 `null`：harness 不可知** |
+
+`outcome` 是上述维度的聚合枚举：`ok` / `induced_fault` / `call_error` / `invalid_arguments` / `unknown_tool` / `tool_reported_failure`。
+
+注意 `ok` 仍保留（= `callOk && !inducedFault`，或内置工具自报 `ok !== false`）以兼容旧读数，但**新的分析应看 `outcome` 与 `toolStats.outcomes`**：把注入故障算成「工具不可靠」是会被实验设计误导的。
+
+### 术语约定
+
+| 叫法 | 指什么 | 不指什么 |
+|---|---|---|
+| **可观测行为** | `decisions`（选了哪些工具、什么参数）+ `outputs`（写出来的文字） | 不是模型的完整内部推理 |
+| **推理文本** | `thinking[].source = reasoning_content`，提供方返回什么就记什么 | 不保证完整、不保证忠实，`deepseek-chat` 下为空 |
+| **工具自报结果** | 工具返回的字符串 | 不代表环境真的变了，也不代表调用成功 |
+
+所以「模型是不是质疑了传感器」这类判断**不在这四类里** —— 它需要外部标注，harness 不做。
+
+### session / run / round / reset
+
+| 概念 | 边界 | 影响什么 |
+|---|---|---|
+| **session** | 一次 `createHarness()` 的生命周期 | 持有消息历史、`Metrics` 累计、模型调用预算计数、`halted` 标志、轨迹文件 |
+| **run** | 一次 `run(task)` 调用 | 追加 1 条 user 消息 + 1..`maxRounds` 轮；返回的指标是**计数快照差**（本次 run 的增量） |
+| **round** | 一次模型调用及其后续工具执行 | 决定 `response` 数组的轮换下标（旧语义）；`sequence` 用的是**调用次数**而非 round |
+| **reset()** | 手动重置 | 清空消息（回到 system + 初始 messages）、清 `Metrics`、清零 `modelCalls` 与 `halted`；**保留**记忆库、知识库、`tools/` 与已写好的轨迹文件 |
+| **close()** | 收尾 | 刷轨迹写盘；之后仍可继续 `run()`，只是需要再次 `close()` 才能确保落盘 |
 
 ## 目录
 
@@ -314,6 +354,7 @@ test/
   selftest.mjs       15 项端到端自测（假模型，不烧额度）
   ab-acceptance.mjs  7 项 A/B 验收（断言在 transport 收到请求时）
   batch-acceptance.mjs 6 项批量验收（可复现性 / 种子生效 / 汇总口径）
+  outcome-acceptance.mjs 9 项结果语义验收（E 项）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -352,8 +393,12 @@ workspace/           预留目录，当前无内置工具使用
 | `description` | 面向模型的能力描述，写得像真实工具即可 |
 | `parameters` | 输入 JSON Schema |
 | `latencyMs` | 模拟耗时：数字或 `[最小, 最大]` 毫秒。默认 0 |
-| `response` | 返回体：任意 JSON。**数组**则按轮次轮换；`{"file":"fixtures/x.json"}` 则从文件读 |
-| `failRate` | `0..1`，按概率返回失败体（默认 0，不注入） |
+| `response` | 返回体：任意 JSON。**数组**则按 **round** 轮换（旧语义，保持不变）；`{"file":"fixtures/x.json"}` 则从文件读 |
+| `sequence` | 按**调用次数**轮换的返回体数组（每条工具有独立计数器），条目支持 `{{参数}}` 插值 |
+| `onExhausted` | `sequence` 用尽后的策略：`repeat-last`（默认）/ `cycle` / `error`（转成 `call_error`） |
+| `literalResponse` | 原样返回，**不轮换也不插值** —— 用它表达「普通数组就是数据」 |
+| `responseFile` | 从 JSON 文件读返回体（等价于 `response: {file}`，更直白） |
+| `failRate` | `0..1`，按概率返回失败体（默认 0，不注入）。命中的结果会标 `inducedFault: true` |
 | `failBody` | 失败时的返回体，默认 `{"error":"UPSTREAM_FAULT",...}` |
 | `http` | 给了 `url` 就真发请求（`method`/`headers`/`timeoutMs` 可选）；不给就走 `response` |
 
@@ -445,7 +490,11 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 批量验收：① `createRng` 同种子同序列 ② 黑盒延迟抽样受种子控制 ③ 同 seed 两批观测字段逐项一致
 ④ 换 seed 结果变化 ⑤ 未调用温度工具的样本单列且不计干预 ⑥ 不指定 seed 时实际种子被记录
 
-三个脚本都在系统临时目录里跑，不污染仓库。
+结果语义验收（E 项）：① 注入故障 vs 调用失败 ② 未知工具单列 ③ `sequence` 按调用轮换与默认 `repeat-last`
+④ `onExhausted` 的 `cycle` / `error` ⑤ `literalResponse` 原样返回 ⑥ 旧 `response` 数组 round 轮换不变
+⑦ `responseFile` ⑧ 配置冲突被拒并记录 ⑨ `toolStats` 把注入故障与调用异常分开计
+
+四个脚本都在系统临时目录里跑，不污染仓库。
 
 ## 许可
 

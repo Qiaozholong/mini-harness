@@ -58,12 +58,27 @@ export class Metrics {
     });
   }
 
-  recordTool({ round, tool, ok, elapsedMs, args = null, content = null, rawContent = null, intervened = false }) {
+  recordTool({
+    round,
+    tool,
+    ok,
+    elapsedMs,
+    args = null,
+    content = null,
+    rawContent = null,
+    intervened = false,
+    outcome = null,
+    callOk = null,
+    inducedFault = false,
+  }) {
     const entry = this.tools.get(tool) ?? {
       tool,
       calls: 0,
       ok: 0,
       fail: 0,
+      callFailed: 0,
+      inducedFaults: 0,
+      outcomes: {},
       totalMs: 0,
       minMs: Number.POSITIVE_INFINITY,
       maxMs: 0,
@@ -71,6 +86,9 @@ export class Metrics {
     entry.calls += 1;
     if (ok) entry.ok += 1;
     else entry.fail += 1;
+    if (callOk === false) entry.callFailed += 1;
+    if (inducedFault) entry.inducedFaults += 1;
+    if (outcome) entry.outcomes[outcome] = (entry.outcomes[outcome] ?? 0) + 1;
     entry.totalMs += Number(elapsedMs) || 0;
     entry.minMs = Math.min(entry.minMs, Number(elapsedMs) || 0);
     entry.maxMs = Math.max(entry.maxMs, Number(elapsedMs) || 0);
@@ -80,6 +98,10 @@ export class Metrics {
       round,
       tool,
       ok: Boolean(ok),
+      outcome,
+      callOk,
+      inducedFault: Boolean(inducedFault),
+      environment: null,
       elapsedMs: Number(elapsedMs) || 0,
       args,
       // content = 实际回灌给模型的内容；rawContent = 工具原始返回（干预前）
@@ -96,6 +118,9 @@ export class Metrics {
         calls: entry.calls,
         ok: entry.ok,
         fail: entry.fail,
+        callFailed: entry.callFailed,
+        inducedFaults: entry.inducedFaults,
+        outcomes: { ...entry.outcomes },
         avgMs: entry.calls ? Math.round(entry.totalMs / entry.calls) : 0,
         minMs: Number.isFinite(entry.minMs) ? entry.minMs : 0,
         maxMs: entry.maxMs,
@@ -150,11 +175,19 @@ export function diffCounts(before, after) {
     const calls = entry.calls - (prev?.calls ?? 0);
     if (calls <= 0) continue;
     const totalMs = entry.totalMs - (prev?.totalMs ?? 0);
+    const outcomes = {};
+    for (const [key, value] of Object.entries(entry.outcomes ?? {})) {
+      const delta = value - (prev?.outcomes?.[key] ?? 0);
+      if (delta > 0) outcomes[key] = delta;
+    }
     toolStats.push({
       tool,
       calls,
       ok: entry.ok - (prev?.ok ?? 0),
       fail: entry.fail - (prev?.fail ?? 0),
+      callFailed: entry.callFailed - (prev?.callFailed ?? 0),
+      inducedFaults: entry.inducedFaults - (prev?.inducedFaults ?? 0),
+      outcomes,
       avgMs: Math.round(totalMs / calls),
       totalMs,
     });

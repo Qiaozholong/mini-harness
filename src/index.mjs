@@ -87,8 +87,11 @@ function printRunReport(session, echo = console) {
   echo.log(`[出口] 工具调用 ${run.toolCallCount} 次，涉及 ${run.toolStats.length} 个工具：`);
   if (run.toolStats.length) {
     for (const stat of run.toolStats) {
+      const extra = stat.fail
+        ? `  （注入故障 ${stat.inducedFaults} / 调用异常 ${stat.callFailed}）`
+        : '';
       echo.log(
-        `         ${stat.tool.padEnd(20)} ${String(stat.calls).padStart(2)} 次  ok ${stat.ok} / fail ${stat.fail}  平均 ${stat.avgMs}ms`,
+        `         ${stat.tool.padEnd(20)} ${String(stat.calls).padStart(2)} 次  ok ${stat.ok} / fail ${stat.fail}  平均 ${stat.avgMs}ms${extra}`,
       );
     }
   } else {

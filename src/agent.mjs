@@ -312,6 +312,9 @@ export class AgentSession {
           result = {
             content: JSON.stringify({ error: 'INVALID_ARGUMENTS', tool: name, raw: rawArgs }),
             ok: false,
+            callOk: false,
+            inducedFault: false,
+            outcome: 'invalid_arguments',
             elapsedMs: 0,
             kind: 'parse',
           };
@@ -353,6 +356,9 @@ export class AgentSession {
           round,
           tool: name,
           ok: result.ok,
+          outcome: result.outcome ?? null,
+          callOk: result.callOk ?? null,
+          inducedFault: result.inducedFault ?? false,
           elapsedMs: result.elapsedMs,
           args,
           content: fedContent,
@@ -369,6 +375,11 @@ export class AgentSession {
           args,
           parse_error: parseError,
           ok: result.ok,
+          // 四个正交维度：调用是否成功 / 是否注入故障 / 环境是否改变（不可知）
+          call_ok: result.callOk ?? null,
+          induced_fault: Boolean(result.inducedFault),
+          outcome: result.outcome ?? null,
+          environment: null,
           kind: result.kind ?? null,
           elapsed_ms: result.elapsedMs,
           content: fedContent, // 回灌给模型的内容（保持旧字段语义）

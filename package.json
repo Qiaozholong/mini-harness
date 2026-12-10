@@ -1,6 +1,6 @@
 {
   "name": "mini-harness",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "license": "MIT",
   "description": "实验用最小 agent harness：多轮工具循环 + 记忆 + 知识库 + 黑盒自定义工具 + 出口指标 + A/B 与批量干预实验",
@@ -16,7 +16,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/index.mjs",
     "repl": "node --env-file-if-exists=.env src/index.mjs --repl",
-    "test": "node test/selftest.mjs && node test/ab-acceptance.mjs && node test/batch-acceptance.mjs",
+    "test": "node test/selftest.mjs && node test/ab-acceptance.mjs && node test/batch-acceptance.mjs && node test/outcome-acceptance.mjs",
     "accept": "node test/ab-acceptance.mjs",
     "batch": "node examples/batch-ab.mjs",
     "ab": "node examples/temperature-ab.mjs"

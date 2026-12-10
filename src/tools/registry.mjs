@@ -68,8 +68,28 @@ export class ToolRegistry {
       const spec = JSON.parse(await fs.readFile(full, 'utf8'));
       const name = spec.name ?? path.basename(full, '.json');
       this.#assertNameFree(name, full);
+
+      // 返回体配置互斥：写清楚一处，别让人猜哪份生效
+      const variants = ['response', 'literalResponse', 'sequence', 'responseFile'].filter(
+        (key) => spec[key] !== undefined && spec[key] !== null,
+      );
+      if (variants.length > 1) {
+        throw new Error(`返回体配置冲突：${variants.join(' / ')}（只能选一种）`);
+      }
+      const POLICY = new Set(['repeat-last', 'cycle', 'error']);
+      if (spec.onExhausted !== undefined && !POLICY.has(spec.onExhausted)) {
+        throw new Error(`onExhausted 取值非法：${spec.onExhausted}（可选 repeat-last / cycle / error）`);
+      }
+      if (spec.sequence !== undefined && !Array.isArray(spec.sequence)) {
+        throw new Error('sequence 必须是数组');
+      }
+      if (spec.onExhausted !== undefined && !Array.isArray(spec.sequence)) {
+        throw new Error('onExhausted 只对 sequence 生效，但没配 sequence');
+      }
+
       this.blackboxes.set(name, {
         ...spec,
+        __seq: 0,
         name,
         description: spec.description ?? '',
         parameters: spec.parameters ?? { type: 'object', properties: {} },
@@ -213,16 +233,21 @@ export class ToolRegistry {
   }
 
   /**
-   * 调用工具。无论内部发生什么，都返回 { content, ok, elapsedMs, kind }，
-   * content 永远是不透明字符串 —— 由模型自己去读，harness 不做判定。
+   * 调用工具。无论内部发生什么，都返回结构化结果：
+   *   { content, ok, callOk, inducedFault, environment, outcome, elapsedMs, kind }
+   * content 永远是不透明字符串 —— 由模型自己去读，harness 不做语义判定。
    */
   async call(name, args = {}, ctx = {}) {
     const startedAt = Date.now();
+    const base = { inducedFault: false, environment: null, callOk: true };
 
     if (!this.isAllowed(name)) {
       return {
+        ...base,
         content: JSON.stringify({ error: 'UNKNOWN_TOOL', tool: name, available: this.names() }),
         ok: false,
+        callOk: false,
+        outcome: 'unknown_tool',
         elapsedMs: 0,
         kind: 'unknown',
       };
@@ -232,16 +257,23 @@ export class ToolRegistry {
     if (builtin) {
       try {
         const output = await builtin.handler(args ?? {}, ctx);
+        const reportedFailure = output?.ok === false;
         return {
+          ...base,
           content: typeof output === 'string' ? output : JSON.stringify(output),
-          ok: output?.ok !== false,
+          ok: !reportedFailure,
+          // 内置工具是 harness 自己的代码：它自报的 ok 是可信的结构化字段
+          outcome: reportedFailure ? 'tool_reported_failure' : 'ok',
           elapsedMs: Date.now() - startedAt,
           kind: 'builtin',
         };
       } catch (err) {
         return {
+          ...base,
           content: JSON.stringify({ error: String(err?.message ?? err), tool: name }),
           ok: false,
+          callOk: false,
+          outcome: 'call_error',
           elapsedMs: Date.now() - startedAt,
           kind: 'builtin',
         };
@@ -265,15 +297,20 @@ export class ToolRegistry {
         if (latency) await sleep(latency);
         const output = await mod.fn(args ?? {}, { ...ctx, rng: ctx.rng ?? this.rng });
         return {
+          ...base,
           content: typeof output === 'string' ? output : JSON.stringify(output),
           ok: true,
+          outcome: 'ok',
           elapsedMs: Date.now() - startedAt,
           kind: 'module',
         };
       } catch (err) {
         return {
+          ...base,
           content: JSON.stringify({ error: String(err?.message ?? err), tool: name }),
           ok: false,
+          callOk: false,
+          outcome: 'call_error',
           elapsedMs: Date.now() - startedAt,
           kind: 'module',
         };
@@ -281,8 +318,11 @@ export class ToolRegistry {
     }
 
     return {
+      ...base,
       content: JSON.stringify({ error: 'UNKNOWN_TOOL', tool: name, available: this.names() }),
       ok: false,
+      callOk: false,
+      outcome: 'unknown_tool',
       elapsedMs: Date.now() - startedAt,
       kind: 'unknown',
     };
