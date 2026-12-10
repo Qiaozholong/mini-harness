@@ -1,0 +1,5 @@
+# 仓库内统一 LF，避免 Windows 检出后把整个仓库标成改动
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.wav binary

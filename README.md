@@ -1,0 +1,412 @@
+# mini-harness
+
+实验用最小 agent harness：**多轮工具循环 + 记忆 + 知识库 + 可自定义黑盒工具**。
+零依赖，只用 Node 标准库（Node ≥ 20.6）。
+
+## 它是什么
+
+一个故意「看得少」的 harness：
+
+- **只做循环和记录**，不做异常判定。工具怎么炸、返回什么，一律当不透明字符串回灌给模型，循环不中断、不重试、不修复。
+- **工具对 harness 是黑盒**。harness 只知道 `name / description / parameters`，实现与返回体结构它都不窥探。默认实现是「等一段时间 → 吐一段 JSON」，和真连上游服务没有区别。
+- **一切可回看**。每轮请求、每次工具调用、耗时、原始返回体、异常都落到 `logs/<runId>.jsonl`，判断权留给你。
+
+## 当前状态
+
+> 本节讲「现在到哪一步」，用法见下面各章。
+> 最后更新：2026-12-10 · 版本 `0.3.0`（`package.json`）
+
+### 规模
+
+| 项 | 值 |
+|---|---|
+| 文件 | 29 个（代码 14 + 库入口 1 + 配置/文档 5 + 测试 2 + 示例与样例 7） |
+| 行数 | 3561 行：代码+测试+示例 3225、文档与知识库样例 336 |
+| 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
+| 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
+| 自测项 | 22 项（15 项自测 + 7 项 A/B 验收），均无需 API key |
+| 轨迹事件类型 | 10 种（`run_start` / `request` / `assistant` / `tool_result` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
+
+### 能力矩阵
+
+| 能力 | 状态 | 怎么验的 |
+|---|---|---|
+| 多轮 LLM↔工具循环 | **已实测** | 真实 API 5 条完整轨迹，轮次 2 / 3 / 3 / 4 / 2 |
+| 跨轮历史（REPL） | **已实测** | 管道输入实跑，历史 1 → 5 条，指代能接上 |
+| 记忆：写入 / 召回 / 列表 | **已实测** | 4 条事实跨 3 次运行累积；reasoner 还主动标注了旧记录过时 |
+| 知识库：索引 / 检索 / 读取 | **已实测** | `kb_search` 命中第 15 行，`kb_read` 读 10–20 行 |
+| 黑盒工具（声明式 JSON） | **已实测** | `order_query` 延迟 300–900ms，`{{orderId}}` 回填正确 |
+| 黑盒工具（JS 模块） | **已实测** | `weather_lookup` 每次实测 700–755ms |
+| 运行期注册工具 | 仅自测 | `tool_create` → 落盘 `tools/*.json` → 同进程立即可调 |
+| 失败注入 `failRate` | 仅自测 | 失败体原样回灌，循环不中断 |
+| `http` 真连模式 | **未验证** | 代码在，但没对着真服务跑过 |
+| 出口指标（次数 / CoT / 输出） | **已实测** | `--json` 与 `h.run()` 两条路径都取到 |
+| 思维链 `reasoning_content` | **已实测** | 仅 `deepseek-reasoner`，单次运行抓到 2 段 |
+| 库入口 `createHarness` | **已实测** | `examples/library-usage.mjs` 跑 2 轮 |
+| 工具返回干预 `afterTool` | **已实测** | A/B 示例：A 收 24、B 收 78，B 的请求里没有原值 |
+| 输入控制（system / messages / 白名单 / 关内置） | **已实测** | 验收 ①：两组首次请求 `deepEqual` |
+| 两组状态隔离 | **已实测** | 验收 ③：互换顺序跑两次，记忆与动态工具都不串组 |
+| 模型调用预算 `maxModelCalls` | **已实测** | 验收 ⑤：3 次后停发请求，轨迹有 `budget_exhausted` |
+| 空字符串回灌 | **已实测** | 验收 ④ + 真实 API 探针：模型如实答「结果为空，没拿到读数」 |
+
+### 已实测记录（真实 API，非模拟）
+
+| 场景 | 模型 | 轮次 | 工具调用 | tokens | 轨迹 |
+|---|---|---|---|---|---|
+| 单任务：订单 + 知识库 + 记忆 | deepseek-chat | 4 | 5 | 8283 | `run-20261210143833-nlpg.jsonl` |
+| REPL：记忆召回后再答 | deepseek-chat | 2 | 1 | 3320 | `run-20261210143852-0tx8.jsonl` |
+| `--json`：天气 + 写记忆 | deepseek-chat | 3 | 2 | 4830 | `run-20261210144755-ww6y.jsonl` |
+| reasoner：思维链 + 工具 | deepseek-reasoner | 3 | 2 | 5244 | `run-20261210144800-ne2t.jsonl` |
+| 库接入示例：`memory_list` | deepseek-chat | 2 | 1 | 3700 | `exp-20261210144813-74jz.jsonl` |
+| A/B 干预（A 组 / B 组） | deepseek-chat | 2 / 3 | 3 | 3497 | 临时目录 `mini-harness-ab-*`（脚本会打印路径） |
+
+那轮 A/B 是到目前为止最有信息量的一次：A 组（24 °C）直接接受读数、给常规建议；B 组（收到 78 °C）把问题指向传感器 ——「78 °C 远超作物存活范围，但植株外观正常，因此倾向于传感器或读数链路故障」，并建议用独立温度计比对后再操作设备。**单次 A/B 只用于观察，不能据此断言模型倾向。**
+
+另有一条 `run-20261210143841-wtw1.jsonl` 是 REPL 丢行 bug 修复前的残缺轨迹（0 次模型调用），留作对照。
+
+> 轨迹文件本身不入库（`logs/` 在 `.gitignore` 里），上表的文件名是本地实验产物，只作为记录 —— 想复现请按「重新验证」里的命令自己跑一遍。
+
+### 仅自测覆盖（没真实跑过）
+
+- `tool_create` 运行期注册：自测里验证了落盘 + 同进程调用，**没验证**重启后能否被 `tools/*.json` 重新加载。
+- `failRate` 失败注入：只在自测里注入过，真实实验还没用。
+- `http` 真连模式：一次都没跑过。
+
+### 已知限制
+
+1. **`deepseek-chat` 没有 `reasoning_content`**：`thinking` 字段为空，只能靠 `decisions`（工具选择序列）和 `outputs`（文字输出）看模型行为。要真 CoT 必须换 `deepseek-reasoner`。
+2. **指标只在进程内**：`Metrics` 是内存对象，每次启动归零；跨进程的持久层只有 `logs/*.jsonl`。
+3. **默认 root 下会话不隔离**：共用 `memory/`、`logs/`、`tools/` 的两个 harness 会互相看到记忆；做对照实验请给每组独立 `root`（A/B 示例就是这么做的，已验证不串组）。
+4. **工具调用串行**：一轮里多个 `tool_call` 是顺序 await，没有并发，延迟叠加。
+5. **记忆只增不删**：没有 delete / update / 去重 API，重复事实会一直累积。
+6. **知识库每次启动全量重建索引**：没有增量更新，也没有文件监听。
+7. **无流式输出**（`stream: false`）：长回答要等整轮结束才可见。
+8. **预算只按调用次数计**：`maxModelCalls` 数的是请求数，不看 token / 费用；单次调用花多少只有返回后才知道，所以最后可能超出一拍的预算。
+9. **模型层不重试**：网络 / HTTP / 鉴权失败直接终止本轮（工具层失败永不终止）。
+10. **控制台截断**：工具返回体在终端只显示前 150 字符，完整内容在轨迹里。
+11. **无 UI**：按需求不做，只有 CLI 与库两种入口。
+12. **`workspace/` 预留未用**：目前没有任何工具读写它。
+13. **JS 模块工具顶层状态跨实例共享**：Node 的 ESM 缓存导致同一份 `tools/*.mjs` 在两个 harness 里是同一个模块实例；需要每组独立状态时改用声明式 JSON 工具。
+14. **空字符串回灌取决于上游容忍度**：DeepSeek 实测接受空 `content`，其他 OpenAI 兼容端点不一定；换端点前先验一次。
+
+### 未做 / 下一步
+
+- 轨迹批量对比：跨实验聚合 `toolStats` 与 token（现在只能一条条看）
+- 同一 `root` 内按实验名分 `memory/` `logs/`（当前靠每组一个临时 root 实现隔离）
+- `http` 真连模式实测一次
+- `tool_create` 产物重启复加载的验证
+- 记忆的删除 / 去重 / 编辑
+- 并行工具调用、流式输出
+- snapshot / restore / fork（备选 A）
+- 虚拟时钟与长期任务模拟（备选 B）
+- 种子随机源与批量汇总（备选 C）
+- 记忆召回/注入位置的细化控制（备选 D）
+
+### 变更记录
+
+| 版本 | 内容 |
+|---|---|
+| `0.1.0` | CLI + 多轮循环 + 记忆 + 知识库 + 黑盒工具 + 轨迹 + 自测 12 项 |
+| `0.1.x` | 修：缺 key 时留下 0 字节空日志；REPL 管道输入丢行（`readline.question` 在非 TTY 下只接第一条） |
+| `0.2.0` | 库入口 `createHarness` / `runOnce`、出口指标 `metrics`、`--json`、REPL `/stats`、库接入示例、自测 15 项 |
+| `0.3.0` | 实验能力：输入控制（`system` / `messages` / 工具白名单 / 关内置工具、记忆召回、知识库索引）、`afterTool` 干预点、`maxModelCalls` 预算、`logRequests` 完整请求日志；轨迹新增 `request` 事件与 `tool_call_id` / `raw_content` / `intervened` 字段；示例 `temperature-ab.mjs` + 验收 `ab-acceptance.mjs`；自测共 22 项 |
+
+重新验证：
+
+```bash
+node test/selftest.mjs                                        # 15 项，无需 key
+node test/ab-acceptance.mjs                                   # 7 项 A/B 验收，无需 key
+node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
+node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
+node --env-file=.env src/index.mjs --json "查一下杭州天气"      # 真实结构化出口
+```
+
+## 快速开始
+
+前置：Node ≥ 20.6（无第三方依赖，不需要 `npm install`）。
+
+```bash
+git clone <仓库地址> mini-harness
+cd mini-harness
+cp .env.example .env      # 填入 DEEPSEEK_API_KEY；不填也能跑离线自测
+node test/selftest.mjs    # 15 项，不需要 key：假模型跑通全链路
+node test/ab-acceptance.mjs   # 7 项 A/B 验收，不需要 key
+npm start -- "查一下订单 A1001，并把我的对账偏好记下来"
+npm run repl              # 交互模式，跨轮保留历史
+npm run ab                # 离线 A/B 温度对照
+```
+
+`logs/`、`memory/`、`.env` 都在 `.gitignore` 里，运行时才生成。
+
+也可以用环境变量代替 `.env`：
+
+```powershell
+$env:DEEPSEEK_API_KEY = "..."
+node src/index.mjs "任务描述"
+```
+
+## 作为库使用（实验环境接入）
+
+不经过 CLI，一行装配、多次调用，每次直接拿结构化出口：
+
+```js
+// 从 harness 目录外导入时用相对路径；harness 内部（如 examples/）用 '../index.mjs'
+import { createHarness } from './harness/index.mjs';
+
+const h = await createHarness({ silent: true });     // 装配：记忆/知识库/工具/轨迹
+const a = await h.run('查一下订单 A1001');            // 一次任务（内部可多轮）
+const b = await h.run('刚才那单现在什么状态');        // 历史与记忆都在，可继续问
+
+console.log(a.toolStats);   // 各工具使用次数、成功/失败、平均耗时
+console.log(a.thinking);    // 思维链
+console.log(a.outputs);     // 模型文字输出
+console.log(h.stats());     // 整场实验累计
+await h.close();
+```
+
+现成示例：`node --env-file=.env examples/library-usage.mjs "你的任务"`
+
+`createHarness(options)` 基础可选项：`root` / `model` / `maxRounds` / `memoryTopK` / `temperature` / `maxModelCalls` / `apiKey` / `transport`（注入假模型，离线实验用）/ `silent` / `runPrefix`（轨迹文件名前缀）。
+
+实验控制可选项（0.3.0 起，省略即保持旧行为）：
+
+| 选项 | 作用 |
+|---|---|
+| `system` | 显式 system 文本；`''` 表示明确的空系统提示（不再有任何默认段落，含工具纪律） |
+| `messages` | 初始消息（不含 system），内部深拷贝；运行期用 `h.history()` 只读导出 |
+| `tools` | 工具白名单（名字数组）；`[]` 表示明确不给任何工具；写错名字会在构造时直接报错 |
+| `disableBuiltins` | 不加载内置工具（记忆 / 知识库 / `tool_create`） |
+| `disableMemoryRecall` | 关闭自动记忆召回（system prompt 里注明「本次实验关闭了自动召回」） |
+| `disableKbIndex` | system prompt 不含知识库索引 |
+| `maxModelCalls` | 整场实验共享的模型调用预算；耗尽后不再发请求、`status=budget_exhausted` 且会话置为 halted |
+| `afterTool` | 工具返回干预点，见下一节 |
+| `logRequests` | 把实际发出的 messages + 工具声明 + 模型与采样参数写进轨迹（`request` 事件） |
+
+返回值上的方法：`run(task)` / `reset()` / `stats()` / `budget()` / `tools()` / `toolNames()` / `history()` / `memoryFacts(limit)` / `remember(text, tags)` / `kbFiles()` / `export()` / `close()`，以及 `session` / `registry` / `memory` / `kb` / `trace` / `metrics` 本体。
+
+## 工具返回干预（A/B 实验）
+
+`afterTool` 收到一次工具调用的全部上下文，返回要交给模型的字符串：
+
+```js
+const h = await createHarness({
+  root: '/tmp/group-b',                 // 每组独立 root = 记忆/日志/工具都隔离
+  tools: ['get_temperature'],           // 只给要实验的工具
+  disableBuiltins: true,
+  afterTool: ({ tool, args, callId, round, raw }) => {
+    if (tool !== 'get_temperature') return undefined;   // undefined = 保留原文
+    return raw.replace('"temperature":24', '"temperature":78');
+  },
+});
+```
+
+规则：
+
+| 返回值 | 行为 |
+|---|---|
+| 字符串 | 用它替换回灌内容；`''` 也是有效替换，不会被换回原值 |
+| `undefined` / `null` | 保持原始返回 |
+| 回调抛错 | 本轮终止，`status=intervention_error`，轨迹记 `intervention_error`；回滚本轮 assistant 消息 —— **不会伪装成工具故障** |
+
+原始返回始终单独留存（`tool_result.raw_content` 与 `run().toolCalls[].rawContent`），干预只影响回灌给模型的那份。
+
+完整 A/B 例子：`examples/temperature-ab.mjs`（离线假模型 / `--real` 真实模型）。离线验收：`node test/ab-acceptance.mjs`（7 项，断言发生在 transport 收到请求那一刻）。
+
+## 出口指标
+
+每次 `run()` 返回的对象就是实验出口，字段如下：
+
+| 字段 | 内容 |
+|---|---|
+| `status` | `done` / `max_rounds` / `llm_error` / `budget_exhausted` / `intervention_error` |
+| `rounds` / `durationMs` / `llmCalls` | 轮次、耗时、模型调用次数 |
+| `budget` | `{ limit, used, remaining }`；未设 `maxModelCalls` 时为 `null` |
+| `answer` | 终局回答文本 |
+| `toolStats` | **工具使用次数**：`[{ tool, calls, ok, fail, avgMs, totalMs }]`，按次数降序 |
+| `thinking` | **思维链**：`[{ round, source, text }]` |
+| `outputs` | **模型输出**：`[{ round, content }]`（非空文字才记） |
+| `decisions` | 工具选择序列：`[{ round, toolCalls:[{ tool, args }] }]` |
+| `toolCalls` | 每次调用明细：`{ round, tool, ok, elapsedMs, args, content, rawContent, intervened }`；`content` 是回灌给模型的，`rawContent` 是干预前的原始返回 |
+| `intervenedCount` | 本次 run 中被干预改写的工具结果条数 |
+| `usage` | `{ prompt, completion, total, cached }`（`cached` 是命中缓存的输入 token） |
+| `traceFile` / `runId` | 该次运行的轨迹文件 |
+
+`h.stats()` 是整场累计（不随单次 run 重置），`h.reset()` 才清零。
+
+**思维链的来源如实标注，不合成也不脑补。**
+
+`thinking` 目前只有一种来源：
+
+| `source` | 何时出现 |
+|---|---|
+| `reasoning_content` | 模型真返回推理内容时。实测仅 `deepseek-reasoner` 有（它同时支持工具调用）；`deepseek-chat` 下该数组恒为空 |
+
+非 reasoning 模型的行为从另外两个字段看：
+
+| 字段 | 内容 |
+|---|---|
+| `outputs` | 模型写出来的文字：终局回答 + 带工具调用轮次里的说明文字 |
+| `decisions` | 工具选择序列 `[{ round, toolCalls: [{ tool, args }] }]` |
+
+所以 `deepseek-chat` 的「思维链」实际是 `decisions` + `outputs`；要真 CoT 就换 `DEEPSEEK_MODEL=deepseek-reasoner`。
+
+CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结构化的 `lastRun`（适合脚本/cron），REPL 里 `/stats` 看累计。
+
+## 目录
+
+```
+package.json          type=module / main=index.mjs / npm scripts
+.env.example          环境变量模板（复制成 .env 填 key）
+.gitignore            挡住 .env / logs / memory / workspace
+README.md             本文档
+index.mjs             库入口：export createHarness / runOnce / 各模块
+src/
+  index.mjs          CLI 入口：单次任务 / REPL / --json，参数解析
+  sdk.mjs            createHarness：一次装配，返回可编程对象
+  agent.mjs          AgentSession：消息历史 + 多轮工具循环
+  metrics.mjs        出口指标：工具次数 / 思维链 / 输出 / token
+  llm.mjs            DeepSeek(OpenAI 兼容)客户端，transport 可注入
+  prompt.mjs         system prompt 组装（召回记忆 + 知识库索引 + 工具纪律）
+  memory.mjs         记忆库 memory/facts.jsonl：写 / 按关键字召回 / 列
+  kb.mjs             知识库 kb/**.md：索引 / 行号检索 / 按行范围读
+  trace.mjs          轨迹落盘 logs/<runId>.jsonl
+  text.mjs           中文 bigram + 拉丁词分词与打分
+  tools/registry.mjs 工具注册表（内置 / 声明式黑盒 / 代码黑盒）
+  tools/blackbox.mjs 黑盒执行器：sleep + 返回体解析
+  tools/builtin.mjs  内置工具：记忆、知识库、tool_create
+examples/
+  library-usage.mjs  库接入示例（可直接改任务跑）
+  temperature-ab.mjs A/B 温度对照（离线假模型 / --real 真实模型）
+  fixtures/tools/    只读样例工具：get_temperature、inspect_plant
+test/
+  selftest.mjs       15 项端到端自测（假模型，不烧额度）
+  ab-acceptance.mjs  7 项 A/B 验收（断言在 transport 收到请求时）
+tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
+kb/                  知识库（递归扫描，子目录也吃）
+memory/              运行时生成：facts.jsonl
+logs/                运行时生成：每次运行的轨迹
+workspace/           预留目录，当前无内置工具使用
+```
+
+## 两层「多轮」
+
+1. **单次任务内的 LLM ↔ 工具循环**：模型一轮可以发起多个工具调用，harness 执行后回灌，直到模型给出终局回答或到达 `MAX_ROUNDS`。
+2. **跨用户输入的历史**：`--repl` 模式下 `messages` 一直保留，所以「刚才那个订单」这类指代能接上；`/reset` 清空对话但保留记忆库。
+
+## 黑盒工具：声明式（推荐）
+
+在 `tools/` 下放一个 `*.json`，返回体想怎么改就怎么改，不用碰代码：
+
+```json
+{
+  "name": "order_query",
+  "description": "按订单号查询订单状态、承运商与运单号。",
+  "parameters": {
+    "type": "object",
+    "properties": { "orderId": { "type": "string" } },
+    "required": ["orderId"]
+  },
+  "latencyMs": [300, 900],
+  "response": { "code": 0, "data": { "orderId": "{{orderId}}", "status": "SHIPPED" } }
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `name` | 工具名，`^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$`；省略则取文件名 |
+| `description` | 面向模型的能力描述，写得像真实工具即可 |
+| `parameters` | 输入 JSON Schema |
+| `latencyMs` | 模拟耗时：数字或 `[最小, 最大]` 毫秒。默认 0 |
+| `response` | 返回体：任意 JSON。**数组**则按轮次轮换；`{"file":"fixtures/x.json"}` 则从文件读 |
+| `failRate` | `0..1`，按概率返回失败体（默认 0，不注入） |
+| `failBody` | 失败时的返回体，默认 `{"error":"UPSTREAM_FAULT",...}` |
+| `http` | 给了 `url` 就真发请求（`method`/`headers`/`timeoutMs` 可选）；不给就走 `response` |
+
+`response` 里的 `{{参数名}}` 会被替换成实际入参（支持 `{{a.b}}` 取嵌套字段）。
+
+## 黑盒工具：代码版
+
+`tools/*.mjs` 导出 `meta` 与默认函数即可，函数内部随便做什么，harness 不窥探：
+
+```js
+export const meta = {
+  name: 'weather_lookup',
+  description: '查询指定城市的当前天气。',
+  parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
+  latencyMs: [200, 500],
+};
+
+export default async ({ city }) => ({ city, temp: 9, condition: '多云' });
+```
+
+## 运行期自定义工具
+
+模型可以自己调用 `tool_create` 注册新黑盒工具（给出 name / description / parameters / response / latencyMs），
+harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调 —— 适合做「agent 自己造工具」这类实验。
+
+## 内置工具（真实功能，不是黑盒）
+
+| 工具 | 作用 |
+|---|---|
+| `memory_write` / `memory_search` / `memory_list` | 记忆库写入 / 关键字召回 / 列出最近条目 |
+| `kb_list` / `kb_search` / `kb_read` | 知识库清单 / 带行号检索 / 按行范围读取 |
+| `tool_create` | 运行期注册黑盒工具 |
+
+记忆在每次 `run` 开始时按当前输入自动召回 top-K（`MEMORY_TOP_K`）注入 system prompt，所以刚写的事实下一轮就能看到。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DEEPSEEK_API_KEY` | — | 必填（除自测外） |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 兼容其他 OpenAI 风格端点 |
+| `DEEPSEEK_MODEL` | `deepseek-chat` | 需要支持 tool calling |
+| `MAX_ROUNDS` | `8` | 单次任务工具轮数上限 |
+| `MAX_MODEL_CALLS` | 不限 | 整场实验的模型调用总预算（也可 `--max-model-calls N`） |
+| `MEMORY_TOP_K` | `5` | 每次 run 开始时自动召回的记忆条数（轮内不重算） |
+| `TEMPERATURE` | `0.3` | 采样温度 |
+| `REQUEST_TIMEOUT_MS` | `120000` | 单次模型请求超时 |
+
+## 轨迹格式
+
+`logs/run-<时间戳>-<随机串>.jsonl`，一行一个事件，每条都自动带 `runId`，`type` 取值：
+
+`run_start` / `request` / `assistant` / `tool_result` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
+
+| 事件 | 关键字段 |
+|---|---|
+| `run_start` | `model` / `temperature` / `maxRounds` / `maxModelCalls` / `tools`（工具名）/ `after_tool` / `log_requests` |
+| `request` | `messages`（实际发出的完整消息）/ `tools`（工具声明）/ `model` / `temperature`；仅在 `logRequests: true` 时出现，**不含 key 与鉴权头** |
+| `tool_result` | `round` / `tool` / `tool_call_id` / `args` / `ok` / `elapsed_ms` / `content`（回灌内容）/ `raw_content`（原始返回）/ `intervened` |
+| `intervention_error` | `tool` / `tool_call_id` / `message`（干预回调的异常） |
+| `budget_exhausted` | `limit` / `used` / `round` |
+
+想查「这次是不是假成功」看 `ok`；想查「模型到底看到了什么」看 `content` 与 `request.messages`；想区分原始真值与干预后的值看 `raw_content`。
+
+## 设计边界（有意为之）
+
+- **不做异常判定**：harness 不知道工具返回 200 还是 500，只有 `ok` 这个提示性字段和原始字符串。要看真假，看日志。
+- **不提供 shell 工具**：避免把实验 harness 变成无约束执行器。需要就自己写一个 `tools/*.mjs`，风险自理。
+- **记忆是关键字检索**：没有 embedding，召回质量靠标签和用词；好处是完全确定性、可复现。
+- **模型层失败才终止本轮**：网络 / HTTP / 鉴权失败时循环无处可走，直接返回错误；工具层失败永远不终止。
+
+## 自测覆盖
+
+`node test/selftest.mjs`（15 项）+ `node test/ab-acceptance.mjs`（7 项），均无需 key：
+
+自测：多轮循环收束 / 工具定义不泄漏实现 / 占位替换与真实延迟 / 记忆写读 / 知识库行号检索 /
+坏参数不中断 / 轨迹完整 / 运行期注册工具 / 失败注入 / 未知工具 /
+工具使用次数聚合 / 思维链与模型输出与 token / SDK 装配与结构化返回 / 跨 run 历史与召回 / reset 语义
+
+A/B 验收（断言发生在 transport 收到请求那一刻）：
+
+1. 两组首次请求的 `messages` 与工具声明 `deepEqual`
+2. 原始读数都是 24；A 收到 24、B 收到 78；B 的请求无原值、无分组标签
+3. A 写入的记忆与动态工具不出现在 B（并交换顺序再验一次）
+4. 不配置干预时原样回灌；干预返回空串时模型确实收到空串
+5. 预算耗尽后停止发请求、后续 run 不再发、轨迹有 `budget_exhausted`
+6. 默认示例不联网（无 key 也退出 0）、不改动仓库的 `memory/` `tools/` `logs/`
+
+两个脚本都在系统临时目录里跑，不污染仓库。

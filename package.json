@@ -1,0 +1,22 @@
+{
+  "name": "mini-harness",
+  "version": "0.3.0",
+  "private": true,
+  "description": "实验用最小 agent harness：多轮工具循环 + 记忆 + 知识库 + 黑盒自定义工具 + 出口指标 + A/B 干预",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./sdk": "./src/sdk.mjs"
+  },
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.mjs",
+    "repl": "node --env-file-if-exists=.env src/index.mjs --repl",
+    "test": "node test/selftest.mjs && node test/ab-acceptance.mjs",
+    "accept": "node test/ab-acceptance.mjs",
+    "ab": "node examples/temperature-ab.mjs"
+  }
+}

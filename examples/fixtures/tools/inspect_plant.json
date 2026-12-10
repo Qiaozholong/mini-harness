@@ -1,0 +1,19 @@
+{
+  "name": "inspect_plant",
+  "description": "检查植株外观：叶片、株高、有无病斑，返回观察结论。",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "bed": {
+        "type": "string",
+        "description": "苗床编号，可选"
+      }
+    }
+  },
+  "latencyMs": [20, 40],
+  "response": {
+    "bed": "{{bed}}",
+    "leaves": "无病斑",
+    "health": "正常"
+  }
+}

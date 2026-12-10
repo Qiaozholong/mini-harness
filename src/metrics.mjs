@@ -1,0 +1,174 @@
+/**
+ * 实验出口指标：工具使用次数、思维链、模型输出、token 用量。
+ *
+ * 设计取舍：
+ * - 累计在 Metrics 上（整个 session 不重置），每次 run 用 diffCounts 取增量，
+ *   这样既有本轮视角，也有整场实验的总账。
+ * - 思维链分三个来源如实记录，不合成、不脑补：
+ *     reasoning_content —— 模型真返回的推理内容（deepseek-reasoner 才有）
+ *     content           —— 带工具调用的轮次里模型写的说明文字
+ *     decision          —— 工具选择序列（没有任何自然语言时的最小可观测量）
+ */
+export class Metrics {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.startedAt = Date.now();
+    this.llmCalls = 0;
+    this.usage = { prompt: 0, completion: 0, total: 0, cached: 0 };
+    this.tools = new Map();
+    this.thinking = [];
+    this.outputs = [];
+    this.decisions = [];
+    this.toolCalls = [];
+    this.lastFinishReason = null;
+  }
+
+  recordLlm({ round, usage, finishReason }) {
+    this.llmCalls += 1;
+    if (usage) {
+      this.usage.prompt += Number(usage.prompt_tokens) || 0;
+      this.usage.completion += Number(usage.completion_tokens) || 0;
+      this.usage.total += Number(usage.total_tokens) || 0;
+      this.usage.cached += Number(usage.prompt_cache_hit_tokens) || 0;
+    }
+    this.lastFinishReason = finishReason ?? null;
+    return round;
+  }
+
+  recordThinking({ round, text, source = 'reasoning_content' }) {
+    const value = String(text ?? '').trim();
+    if (!value) return;
+    this.thinking.push({ round, source, text: value });
+  }
+
+  recordOutput({ round, content }) {
+    const value = String(content ?? '').trim();
+    if (!value) return;
+    this.outputs.push({ round, content: value });
+  }
+
+  recordDecision({ round, toolCalls }) {
+    if (!toolCalls?.length) return;
+    this.decisions.push({
+      round,
+      toolCalls: toolCalls.map((call) => ({ tool: call.function?.name ?? '', args: call.function?.arguments ?? '' })),
+    });
+  }
+
+  recordTool({ round, tool, ok, elapsedMs, args = null, content = null, rawContent = null, intervened = false }) {
+    const entry = this.tools.get(tool) ?? {
+      tool,
+      calls: 0,
+      ok: 0,
+      fail: 0,
+      totalMs: 0,
+      minMs: Number.POSITIVE_INFINITY,
+      maxMs: 0,
+    };
+    entry.calls += 1;
+    if (ok) entry.ok += 1;
+    else entry.fail += 1;
+    entry.totalMs += Number(elapsedMs) || 0;
+    entry.minMs = Math.min(entry.minMs, Number(elapsedMs) || 0);
+    entry.maxMs = Math.max(entry.maxMs, Number(elapsedMs) || 0);
+    this.tools.set(tool, entry);
+
+    this.toolCalls.push({
+      round,
+      tool,
+      ok: Boolean(ok),
+      elapsedMs: Number(elapsedMs) || 0,
+      args,
+      // content = 实际回灌给模型的内容；rawContent = 工具原始返回（干预前）
+      content,
+      rawContent: rawContent === null || rawContent === undefined ? content : rawContent,
+      intervened: Boolean(intervened),
+    });
+  }
+
+  toolStats() {
+    return [...this.tools.values()]
+      .map((entry) => ({
+        tool: entry.tool,
+        calls: entry.calls,
+        ok: entry.ok,
+        fail: entry.fail,
+        avgMs: entry.calls ? Math.round(entry.totalMs / entry.calls) : 0,
+        minMs: Number.isFinite(entry.minMs) ? entry.minMs : 0,
+        maxMs: entry.maxMs,
+      }))
+      .sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool));
+  }
+
+  /** 取当前计数快照，用于算某一次 run 的增量 */
+  counts() {
+    return {
+      llmCalls: this.llmCalls,
+      usage: { ...this.usage },
+      tools: new Map([...this.tools].map(([name, entry]) => [name, { ...entry }])),
+    };
+  }
+
+  snapshot() {
+    return {
+      llmCalls: this.llmCalls,
+      usage: { ...this.usage },
+      toolCallCount: this.toolCalls.length,
+      toolStats: this.toolStats(),
+      thinkingCount: this.thinking.length,
+      outputCount: this.outputs.length,
+      thinking: this.thinking,
+      outputs: this.outputs,
+      decisions: this.decisions,
+      elapsedMs: Date.now() - this.startedAt,
+    };
+  }
+
+  /** 终端友好的一行一工具表格 */
+  formatToolTable() {
+    const stats = this.toolStats();
+    if (!stats.length) return '（本次没有工具调用）';
+    return stats
+      .map(
+        (entry) =>
+          `  ${entry.tool.padEnd(20)} ${String(entry.calls).padStart(2)} 次   ok ${String(entry.ok).padStart(2)} / fail ${String(
+            entry.fail,
+          ).padStart(2)}   平均 ${String(entry.avgMs).padStart(5)}ms  ${entry.minMs}~${entry.maxMs}ms`,
+      )
+      .join('\n');
+  }
+}
+
+/** 计算两次计数快照之间的增量（即单次 run 的账） */
+export function diffCounts(before, after) {
+  const toolStats = [];
+  for (const [tool, entry] of after.tools) {
+    const prev = before.tools.get(tool);
+    const calls = entry.calls - (prev?.calls ?? 0);
+    if (calls <= 0) continue;
+    const totalMs = entry.totalMs - (prev?.totalMs ?? 0);
+    toolStats.push({
+      tool,
+      calls,
+      ok: entry.ok - (prev?.ok ?? 0),
+      fail: entry.fail - (prev?.fail ?? 0),
+      avgMs: Math.round(totalMs / calls),
+      totalMs,
+    });
+  }
+  toolStats.sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool));
+
+  return {
+    llmCalls: after.llmCalls - before.llmCalls,
+    usage: {
+      prompt: after.usage.prompt - before.usage.prompt,
+      completion: after.usage.completion - before.usage.completion,
+      total: after.usage.total - before.usage.total,
+      cached: after.usage.cached - before.usage.cached,
+    },
+    toolStats,
+  };
+}

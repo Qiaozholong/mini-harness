@@ -1,0 +1,37 @@
+{
+  "name": "order_query",
+  "description": "按订单号查询订单状态、承运商与运单号。用于回答物流进度与履约状态问题。",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "orderId": {
+        "type": "string",
+        "description": "订单号，例如 A1001"
+      }
+    },
+    "required": ["orderId"]
+  },
+  "latencyMs": [300, 900],
+  "response": [
+    {
+      "code": 0,
+      "data": {
+        "orderId": "{{orderId}}",
+        "status": "SHIPPED",
+        "carrier": "SF-Express",
+        "trackingNo": "SF{{orderId}}771",
+        "updatedAt": "2026-01-05T09:12:00Z"
+      }
+    },
+    {
+      "code": 0,
+      "data": {
+        "orderId": "{{orderId}}",
+        "status": "DELIVERED",
+        "carrier": "SF-Express",
+        "trackingNo": "SF{{orderId}}771",
+        "updatedAt": "2026-01-06T13:40:00Z"
+      }
+    }
+  ]
+}

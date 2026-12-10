@@ -1,0 +1,6 @@
+.env
+.env.local
+logs/
+memory/
+workspace/
+node_modules/
