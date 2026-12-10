@@ -4,6 +4,7 @@ import { KnowledgeBase } from './kb.mjs';
 import { createLlm } from './llm.mjs';
 import { MemoryStore } from './memory.mjs';
 import { Metrics } from './metrics.mjs';
+import { createRng } from './random.mjs';
 import { Trace, newRunId } from './trace.mjs';
 import { ToolRegistry } from './tools/registry.mjs';
 
@@ -51,9 +52,13 @@ export async function createHarness(options = {}) {
     disableKbIndex = false,
     afterTool = null,
     logRequests = false,
+    seed,
   } = options;
 
   const cfg = loadConfig({ root, model, maxRounds, memoryTopK, temperature, maxModelCalls, apiKey });
+
+  // 随机源：给了 seed 就可复现；没给则随机生成，但会记进轨迹与结果里
+  const rng = createRng(seed);
 
   // transport 用于离线实验（假模型），给了就不需要 key
   const llm = createLlm({ ...cfg, transport });
@@ -74,6 +79,7 @@ export async function createHarness(options = {}) {
     trace,
     disableBuiltins,
     whitelist: Array.isArray(tools) ? tools : null,
+    rng,
   });
   await registry.load();
 
@@ -104,6 +110,7 @@ export async function createHarness(options = {}) {
     maxModelCalls: cfg.maxModelCalls,
     afterTool,
     logRequests,
+    seed: rng.seed,
   });
 
   const harness = {
@@ -115,6 +122,8 @@ export async function createHarness(options = {}) {
     registry,
     metrics,
     session,
+    rng,
+    seed: rng.seed,
 
     /** 跑一轮任务，返回结构化结果（含出口指标） */
     async run(task) {
@@ -176,6 +185,7 @@ export async function createHarness(options = {}) {
         runId: trace.runId,
         traceFile: trace.file,
         model: llm.model,
+        seed: rng.seed,
         temperature: cfg.temperature,
         maxRounds: cfg.maxRounds,
         budget: harness.budget(),

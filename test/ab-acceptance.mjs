@@ -289,6 +289,8 @@ try {
     assert.equal(budgeted.harness.budget().used, 3);
     assert.equal(budgeted.harness.session.lastRun.modelCalls, 3);
 
+    // 轨迹写入是排队异步的：读文件前必须先把队列刷干，否则是竞态
+    await budgeted.harness.trace.flush();
     const log = await fs.readFile(budgeted.harness.session.lastRun.traceFile, 'utf8');
     assert.ok(log.includes('"budget_exhausted"'), '轨迹里没有 budget_exhausted 事件');
 

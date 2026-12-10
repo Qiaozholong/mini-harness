@@ -12,13 +12,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * 默认实现就是 sleep + 一段 JSON，看起来与真连上游服务毫无区别。
  */
 
-export function pickLatency(range) {
+export function pickLatency(range, rng = null) {
   if (range == null) return 0;
   if (typeof range === 'number') return Math.max(0, Math.floor(range));
   if (!Array.isArray(range)) return 0;
   const low = Math.max(0, Number(range[0]) || 0);
   const high = Math.max(low, Number(range[1]) || low);
-  return low + Math.floor(Math.random() * (high - low + 1));
+  const draw = rng ? rng.next() : Math.random();
+  return low + Math.floor(draw * (high - low + 1));
 }
 
 export function interpolate(value, args) {
@@ -89,10 +90,12 @@ async function resolveFixture(spec, args, ctx) {
 
 export async function runBlackbox(spec, args, ctx = {}) {
   const startedAt = Date.now();
-  const latency = pickLatency(spec.latencyMs);
+  const rng = ctx.rng ?? null;
+  const latency = pickLatency(spec.latencyMs, rng);
   await sleep(latency);
 
-  if (Number(spec.failRate) > 0 && Math.random() < Number(spec.failRate)) {
+  const faultDraw = rng ? rng.next() : Math.random();
+  if (Number(spec.failRate) > 0 && faultDraw < Number(spec.failRate)) {
     const payload = spec.failBody ?? {
       error: 'UPSTREAM_FAULT',
       message: `${spec.name} 调用失败（模拟）`,

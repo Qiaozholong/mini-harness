@@ -20,11 +20,11 @@
 
 | 项 | 值 |
 |---|---|
-| 文件 | 29 个（代码 14 + 库入口 1 + 配置/文档 5 + 测试 2 + 示例与样例 7） |
-| 行数 | 3561 行：代码+测试+示例 3225、文档与知识库样例 336 |
+| 文件 | 33 个（代码 15 + 库入口 1 + 配置/文档 6 + 测试 3 + 示例 5 + 工具与知识库样例 3） |
+| 行数 | 4169 行：代码+测试+示例 3800、文档与知识库样例 369 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 22 项（15 项自测 + 7 项 A/B 验收），均无需 API key |
+| 自测项 | 28 项（15 自测 + 7 A/B 验收 + 6 批量验收），均无需 API key |
 | 轨迹事件类型 | 10 种（`run_start` / `request` / `assistant` / `tool_result` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -48,6 +48,8 @@
 | 两组状态隔离 | **已实测** | 验收 ③：互换顺序跑两次，记忆与动态工具都不串组 |
 | 模型调用预算 `maxModelCalls` | **已实测** | 验收 ⑤：3 次后停发请求，轨迹有 `budget_exhausted` |
 | 空字符串回灌 | **已实测** | 验收 ④ + 真实 API 探针：模型如实答「结果为空，没拿到读数」 |
+| 可复现随机源 `seed` | **已实测** | 批量验收 ①–④：同 seed 两批观测字段逐项一致，换 seed 即变 |
+| 批量汇总 | **已实测** | `examples/batch-ab.mjs`：配对样本、未触发干预样本单列、`trials.json` + `manifest.json` |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -91,15 +93,13 @@
 
 ### 未做 / 下一步
 
-- 轨迹批量对比：跨实验聚合 `toolStats` 与 token（现在只能一条条看）
-- 同一 `root` 内按实验名分 `memory/` `logs/`（当前靠每组一个临时 root 实现隔离）
+- 轨迹批量对比的**真实模型**样本量：目前只跑过 n=2 的冒烟，够不上结论
 - `http` 真连模式实测一次
 - `tool_create` 产物重启复加载的验证
 - 记忆的删除 / 去重 / 编辑
 - 并行工具调用、流式输出
 - snapshot / restore / fork（备选 A）
 - 虚拟时钟与长期任务模拟（备选 B）
-- 种子随机源与批量汇总（备选 C）
 - 记忆召回/注入位置的细化控制（备选 D）
 
 ### 变更记录
@@ -110,14 +110,18 @@
 | `0.1.x` | 修：缺 key 时留下 0 字节空日志；REPL 管道输入丢行（`readline.question` 在非 TTY 下只接第一条） |
 | `0.2.0` | 库入口 `createHarness` / `runOnce`、出口指标 `metrics`、`--json`、REPL `/stats`、库接入示例、自测 15 项 |
 | `0.3.0` | 实验能力：输入控制（`system` / `messages` / 工具白名单 / 关内置工具、记忆召回、知识库索引）、`afterTool` 干预点、`maxModelCalls` 预算、`logRequests` 完整请求日志；轨迹新增 `request` 事件与 `tool_call_id` / `raw_content` / `intervened` 字段；示例 `temperature-ab.mjs` + 验收 `ab-acceptance.mjs`；自测共 22 项 |
+| `0.4.0` | 可复现随机源 `src/random.mjs`（seed 记进轨迹与结果）、黑盒延迟与失败注入受种子控制、批量 A/B `examples/batch-ab.mjs`（配对样本、未触发干预样本单列、输出 `trials.json` + `manifest.json`）、验收 `batch-acceptance.mjs`；自测共 28 项 |
 
 重新验证：
 
 ```bash
 node test/selftest.mjs                                        # 15 项，无需 key
 node test/ab-acceptance.mjs                                   # 7 项 A/B 验收，无需 key
+node test/batch-acceptance.mjs                                # 6 项批量验收，无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
+node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
 node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
+node --env-file=.env examples/batch-ab.mjs --real --runs 5    # 真实模型批量（产生费用）
 node --env-file=.env src/index.mjs --json "查一下杭州天气"      # 真实结构化出口
 ```
 
@@ -131,9 +135,11 @@ cd mini-harness
 cp .env.example .env      # 填入 DEEPSEEK_API_KEY；不填也能跑离线自测
 node test/selftest.mjs    # 15 项，不需要 key：假模型跑通全链路
 node test/ab-acceptance.mjs   # 7 项 A/B 验收，不需要 key
+node test/batch-acceptance.mjs   # 6 项批量验收，不需要 key
 npm start -- "查一下订单 A1001，并把我的对账偏好记下来"
 npm run repl              # 交互模式，跨轮保留历史
 npm run ab                # 离线 A/B 温度对照
+npm run batch -- --runs 20 --seed 7   # 离线批量对照（可复现）
 ```
 
 `logs/`、`memory/`、`.env` 都在 `.gitignore` 里，运行时才生成。
@@ -212,6 +218,30 @@ const h = await createHarness({
 
 完整 A/B 例子：`examples/temperature-ab.mjs`（离线假模型 / `--real` 真实模型）。离线验收：`node test/ab-acceptance.mjs`（7 项，断言发生在 transport 收到请求那一刻）。
 
+## 批量对比（C）
+
+单次 A/B 只能观察，n=1 不能谈倾向。批量跑器把同一任务重复 N 次并汇总可观察量：
+
+```bash
+node examples/batch-ab.mjs                        # 离线假模型，10 次，seed=42
+node examples/batch-ab.mjs --runs 20 --seed 7     # 换种子即可重申
+node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（产生费用）
+```
+
+要点：
+
+| 机制 | 说明 |
+|---|---|
+| 配对样本 | A/B 两组共用同一个 per-trial 种子，差异只来自干预 |
+| 可复现 | 延迟抽样、失败注入都取自 `src/random.mjs` 的种子流；同 seed 两批结果逐字段一致（只差墙钟耗时） |
+| 未触发干预样本 | 真实模型可能根本不调 `get_temperature`，这类样本单列成「未调用温度工具」，**不计入干预效果** |
+| 汇总口径 | 工具序列分布、温度调用次数分布、读到后是否重测、回答里是否出现收到的值、被干预样本/次数、token、耗时 |
+| 落盘 | `trials.json`（逐次明细，含每次干预的 raw→fed）+ `manifest.json`（模型、seed、脚本版本、fixture 摘要、实际干预规则） |
+
+汇总只报**可观察量**（调了几次、顺序如何、回答里有没有那个数），不做「模型是否质疑传感器」这类语义判定 —— 那需要另一层标注，不该由 harness 替他判断。
+
+> 实测记录：`--runs 10 --seed 42` 离线跑出「未调用温度工具 2 例、真实触到干预 8 例 / 12 次」（含重测产生的多次干预）。真实模型批量目前只做过 n=2 的冒烟，够不上结论。
+
 ## 出口指标
 
 每次 `run()` 返回的对象就是实验出口，字段如下：
@@ -271,16 +301,19 @@ src/
   kb.mjs             知识库 kb/**.md：索引 / 行号检索 / 按行范围读
   trace.mjs          轨迹落盘 logs/<runId>.jsonl
   text.mjs           中文 bigram + 拉丁词分词与打分
+  random.mjs         可播种随机源（mulberry32），供延迟/失败注入/假模型抽样
   tools/registry.mjs 工具注册表（内置 / 声明式黑盒 / 代码黑盒）
   tools/blackbox.mjs 黑盒执行器：sleep + 返回体解析
   tools/builtin.mjs  内置工具：记忆、知识库、tool_create
 examples/
   library-usage.mjs  库接入示例（可直接改任务跑）
   temperature-ab.mjs A/B 温度对照（离线假模型 / --real 真实模型）
+  batch-ab.mjs       批量 A/B：N 次配对样本 + 汇总 + trials/manifest
   fixtures/tools/    只读样例工具：get_temperature、inspect_plant
 test/
   selftest.mjs       15 项端到端自测（假模型，不烧额度）
   ab-acceptance.mjs  7 项 A/B 验收（断言在 transport 收到请求时）
+  batch-acceptance.mjs 6 项批量验收（可复现性 / 种子生效 / 汇总口径）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -394,7 +427,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-`node test/selftest.mjs`（15 项）+ `node test/ab-acceptance.mjs`（7 项），均无需 key：
+`node test/selftest.mjs`（15 项）+ `node test/ab-acceptance.mjs`（7 项）+ `node test/batch-acceptance.mjs`（6 项），均无需 key：
 
 自测：多轮循环收束 / 工具定义不泄漏实现 / 占位替换与真实延迟 / 记忆写读 / 知识库行号检索 /
 坏参数不中断 / 轨迹完整 / 运行期注册工具 / 失败注入 / 未知工具 /
@@ -409,7 +442,10 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 5. 预算耗尽后停止发请求、后续 run 不再发、轨迹有 `budget_exhausted`
 6. 默认示例不联网（无 key 也退出 0）、不改动仓库的 `memory/` `tools/` `logs/`
 
-两个脚本都在系统临时目录里跑，不污染仓库。
+批量验收：① `createRng` 同种子同序列 ② 黑盒延迟抽样受种子控制 ③ 同 seed 两批观测字段逐项一致
+④ 换 seed 结果变化 ⑤ 未调用温度工具的样本单列且不计干预 ⑥ 不指定 seed 时实际种子被记录
+
+三个脚本都在系统临时目录里跑，不污染仓库。
 
 ## 许可
 

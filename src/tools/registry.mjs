@@ -18,11 +18,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * 需要每实例独立状态时请用声明式 JSON 工具或另行设计。
  */
 export class ToolRegistry {
-  constructor({ cfg, memory, kb, trace, disableBuiltins = false, whitelist = null }) {
+  constructor({ cfg, memory, kb, trace, disableBuiltins = false, whitelist = null, rng = null }) {
     this.cfg = cfg;
     this.memory = memory;
     this.kb = kb;
     this.trace = trace;
+    this.rng = rng;
     this.disableBuiltins = Boolean(disableBuiltins);
     this.whitelist = Array.isArray(whitelist) ? new Set(whitelist) : null;
     this.builtins = new Map();
@@ -249,16 +250,20 @@ export class ToolRegistry {
 
     const blackbox = this.blackboxes.get(name);
     if (blackbox) {
-      const result = await runBlackbox(blackbox, args ?? {}, { ...ctx, round: Number(ctx.round) || 1 });
+      const result = await runBlackbox(blackbox, args ?? {}, {
+        ...ctx,
+        round: Number(ctx.round) || 1,
+        rng: ctx.rng ?? this.rng,
+      });
       return { ...result, kind: 'blackbox' };
     }
 
     const mod = this.modules.get(name);
     if (mod) {
       try {
-        const latency = pickLatency(mod.meta?.latencyMs);
+        const latency = pickLatency(mod.meta?.latencyMs, this.rng);
         if (latency) await sleep(latency);
-        const output = await mod.fn(args ?? {}, ctx);
+        const output = await mod.fn(args ?? {}, { ...ctx, rng: ctx.rng ?? this.rng });
         return {
           content: typeof output === 'string' ? output : JSON.stringify(output),
           ok: true,

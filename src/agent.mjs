@@ -55,6 +55,7 @@ export class AgentSession {
     maxModelCalls = null,
     afterTool = null,
     logRequests = false,
+    seed = null,
   }) {
     this.cfg = cfg;
     this.llm = llm;
@@ -83,6 +84,7 @@ export class AgentSession {
     // 工具返回干预点：返回 string 则替换回灌内容，返回 undefined 保留原文
     this.afterTool = typeof afterTool === 'function' ? afterTool : null;
     this.logRequests = Boolean(logRequests);
+    this.seed = seed ?? null;
 
     this.lastRun = null;
     this.messages = this.#freshHistory('');
@@ -203,6 +205,7 @@ export class AgentSession {
       runId: this.trace.runId,
       model: this.llm.model,
       temperature: this.cfg.temperature,
+      seed: this.seed,
       maxRounds: this.cfg.maxRounds,
       maxModelCalls: this.maxModelCalls,
       modelCallsUsed: this.modelCalls,
