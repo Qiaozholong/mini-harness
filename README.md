@@ -22,7 +22,7 @@
 - [工具：声明式](#黑盒工具声明式推荐)・[代码版](#黑盒工具代码版)
 - [环境变量](#环境变量)・[轨迹格式](#轨迹格式)・[设计边界](#设计边界有意为之)
 - [自测覆盖](#自测覆盖)・[许可](#许可)
-- 另见：[AGENTS.md](./AGENTS.md)（agent 上手）・[docs/CHANGELOG.md](./docs/CHANGELOG.md)・[docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)
+- 另见：[AGENTS.md](./AGENTS.md)（agent 上手）・[docs/ROADMAP.md](./docs/ROADMAP.md)・[docs/CHANGELOG.md](./docs/CHANGELOG.md)・[docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)
 
 ## 它是什么
 
@@ -42,10 +42,10 @@
 | 项 | 值 |
 |---|---|
 | 文件 | 45 个（代码 17 + 库入口 1 + 配置/文档 7 + 测试 11 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 8244 行：代码+测试+示例 7381、文档 863 |
+| 行数 | 8726 行：代码+测试+示例 7771、文档 955 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 89 项（14 套），均无需 API key |
+| 自测项 | 97 项（15 套），均无需 API key |
 | 轨迹事件类型 | 17 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -82,6 +82,7 @@
 | 模块工具每实例状态 `ctx.state` | **已实测** | 工具上下文验收 ①–②：同实例累积、跨实例隔离（对照 `globalThis` 会串） |
 | 业务失败表达 `__outcome` | **已实测** | 工具上下文验收 ③：提取为 `outcome`、`ok=false`、标记从回灌内容剥离 |
 | 加载失败可见 | **已实测** | 工具上下文验收 ④–⑤：白名单报错带原因、`silent:false` 打印清单 |
+| Token 与费用统计 | **已实测** | 费用验收 ①–⑧：命中率、官方单价计费、峰谷翻倍、北京时间判定、多模型与未知兜底、汇总＝逐 run 相加 |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -417,6 +418,7 @@ for (let cycle = 1; cycle <= 6; cycle += 1) {
 | `decisions` | 工具选择序列：`[{ round, toolCalls:[{ tool, args }] }]` |
 | `toolCalls` | 每次调用明细：`{ round, tool, ok, outcome, callOk, inducedFault, blocked, environment, elapsedMs, args, originalArgs, content, rawContent, intervened }`；`originalArgs` 仅在 beforeTool 改写时非空 |
 | `intervenedCount` / `blockedCount` | 本次 run 中被 afterTool 改写的条数 / 被 beforeTool 拦截的条数 |
+| `cost` | 本次 run 的费用：`{ promptTokens, completionTokens, cacheHitTokens, cacheMissTokens, cacheHitRate, cost, tier, currency }` |
 | `usage` | `{ prompt, completion, total, cached }`（`cached` 是命中缓存的输入 token） |
 | `traceFile` / `runId` | 该次运行的轨迹文件 |
 
@@ -477,6 +479,35 @@ CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结�
 | **reset()** | 手动重置 | 清空消息（回到 system + 初始 messages）、清 `Metrics`、清零 `modelCalls` 与 `halted`；**保留**记忆库、知识库、`tools/` 与已写好的轨迹文件 |
 | **close()** | 收尾 | 刷轨迹写盘；之后仍可继续 `run()`，只是需要再次 `close()` 才能确保落盘 |
 
+## Token 与费用
+
+每次 `run()` 的返回里有 `cost`（本次 run），整场累计用 `h.cost()`：
+
+```js
+const report = h.cost();          // 默认按当前时刻判定峰谷
+console.log(report.totals);
+// { calls, promptTokens, completionTokens, totalTokens,
+//   cacheHitTokens, cacheMissTokens, cost, cacheHitRate }
+console.log(report.models);       // 按模型拆开（不同模型单价不同）
+```
+
+内置单价来自 DeepSeek 官方「模型 & 价格」页（元 / 百万 tokens）：
+
+| 模型 | 缓存命中 | 缓存未命中 | 输出 |
+|---|---|---|---|
+| `deepseek-flash`（含 `deepseek-chat` 等旧名） | 0.02 / 0.04 | 1 / 2 | 4 / 8 |
+| `deepseek-v4-pro`（含 `deepseek-reasoner`） | 0.15 / 0.30 | 4.5 / 9.0 | 13.5 / 27.0 |
+
+单元格是「空闲 / 高峰」。高峰 = 北京时间周一至周五 9:00–12:00、14:00–18:00，其余半价。
+
+三个边界（都写在返回值里）：
+
+- **未知模型**按 flash 估并标 `assumedPricing: true`，不假装知道价格
+- **法定节假日**按空闲计，但节假日表要自己传 `h.cost({ holidays: ['2026-10-01'] })`
+- 金额是**按刊例价估算**，不含赠送余额、折扣、Search/Fetch 等按次计费项；`pricingSource` 会带上出处链接
+
+覆盖单价：`createHarness({ pricing: { 'deepseek-flash': { peak: {...}, offPeak: {...} } } })` 或 `h.cost({ pricing })`。
+
 ## 目录
 
 ```
@@ -498,6 +529,7 @@ src/
   trace.mjs          轨迹落盘 logs/<runId>.jsonl
   text.mjs           中文 bigram + 拉丁词分词与打分
   random.mjs         可播种随机源（mulberry32），供延迟/失败注入/假模型抽样
+  cost.mjs           Token 与费用：官方单价、峰谷时段、命中率
   snapshot.mjs       快照 / 恢复 / 分叉：状态抓取、消息配对校验、轮次截断
   world.mjs          世界与虚拟时钟：状态 / 观察 / 动作分离，可随快照恢复
   tools/registry.mjs 工具注册表（内置 / 声明式黑盒 / 代码黑盒）
@@ -663,7 +695,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-14 套 / 89 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+15 套 / 97 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 `test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 

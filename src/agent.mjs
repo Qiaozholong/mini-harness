@@ -1,4 +1,5 @@
 import { Metrics, diffCounts } from './metrics.mjs';
+import { computeUsageCost } from './cost.mjs';
 import { buildSystemPrompt } from './prompt.mjs';
 import { preview } from './text.mjs';
 
@@ -63,6 +64,7 @@ export class AgentSession {
     observers = {},
     systemAppend = null,
     deferResolver = null,
+    pricing = null,
   }) {
     this.cfg = cfg;
     this.llm = llm;
@@ -99,6 +101,9 @@ export class AgentSession {
 
     // defer 决策解析器（issue #5）：beforeTool 返回 defer 时，由它给出放行/拒绝
     this.deferResolver = typeof deferResolver === 'function' ? deferResolver : null;
+
+    // 自定义单价（覆盖 src/cost.mjs 的官方刊例价）
+    this.pricing = pricing ?? null;
 
     // 整场实验共享的模型调用预算
     const limit = Number(maxModelCalls);
@@ -218,10 +223,18 @@ export class AgentSession {
         ? `相关记忆（自动召回，仅供参考）：\n${recallHits.map((hit) => `- ${hit.text}`).join('\n')}\n\n`
         : '';
     const virtualStart = this.world?.now ?? null;
+    const runAt = new Date(startedAt);
 
     const snapshotRun = (status, rounds, answer) => {
       const delta = diffCounts(baseCounts, this.metrics.counts());
       const toolCalls = this.metrics.toolCalls.slice(baseToolCalls);
+      // 本次 run 的费用（按模型单价 + 峰谷时段估算）
+      const runCost = computeUsageCost({
+        usage: delta.usage,
+        model: this.llm.model,
+        at: runAt,
+        pricing: this.pricing,
+      });
       this.lastRun = {
         runId: this.trace.runId,
         traceFile: this.trace.file,
@@ -245,6 +258,7 @@ export class AgentSession {
         intervenedCount: toolCalls.filter((call) => call.intervened).length,
         blockedCount: toolCalls.filter((call) => call.blocked).length,
         deferredCount: toolCalls.filter((call) => call.deferred).length,
+        cost: runCost,
         thinking: this.metrics.thinking.slice(baseThinking),
         outputs: this.metrics.outputs.slice(baseOutputs),
         decisions: this.metrics.decisions.slice(baseDecisions),
@@ -367,7 +381,12 @@ export class AgentSession {
       assistantAdded = true;
 
       // ---- 出口指标：token / 思维链 / 模型输出 / 决策 ----
-      this.metrics.recordLlm({ round, usage: response.usage, finishReason: response.finishReason });
+      this.metrics.recordLlm({
+        round,
+        usage: response.usage,
+        finishReason: response.finishReason,
+        model: this.llm.model,
+      });
       this.metrics.recordThinking({ round, text: reasoning, source: 'reasoning_content' });
 
       const calls = message.tool_calls ?? [];
