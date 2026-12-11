@@ -69,6 +69,8 @@ export async function createHarness(options = {}) {
   const afterTool = options.afterTool ?? null;
   const deferResolver = options.deferResolver ?? null;
   const pricing = options.pricing ?? null;
+  // 跨实例共享预算：{ used, limit } 对象，多个 harness 共用一份计数
+  const budget = options.budget ?? null;
   const logRequests = options.logRequests === true;
 
   // ---- B：世界与虚拟时钟（每实例一份，工具通过 ctx.world 拿到同一个） ----
@@ -160,6 +162,7 @@ export async function createHarness(options = {}) {
     systemAppend,
     deferResolver,
     pricing,
+    budget,
   });
 
   // ---- 从快照恢复 ----
@@ -223,6 +226,19 @@ export async function createHarness(options = {}) {
     reset() {
       session.reset();
       metrics.reset();
+    },
+
+    /**
+     * 原地替换对话历史（跨期压缩 / 交接）。
+     * 与新建 harness 的区别：同一条轨迹、同一份指标、同一个预算计数器继续用。
+     */
+    compact(input) {
+      return session.compact(input);
+    },
+
+    /** 审计通道：写 `audit/<runId>.jsonl`，永不进 messages（给人看，不给模型看） */
+    async audit(kind, payload = {}) {
+      return trace.audit(kind, payload);
     },
 
     /** 整场实验的累计指标（不是单次 run 的） */

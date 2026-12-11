@@ -1,5 +1,6 @@
 import { Metrics, diffCounts } from './metrics.mjs';
 import { computeUsageCost } from './cost.mjs';
+import { validateMessages } from './snapshot.mjs';
 import { buildSystemPrompt } from './prompt.mjs';
 import { preview } from './text.mjs';
 
@@ -54,6 +55,7 @@ export class AgentSession {
     autoRecall = true,
     kbIndexEnabled = true,
     maxModelCalls = null,
+    budget = null,
     beforeTool = null,
     afterTool = null,
     logRequests = false,
@@ -108,6 +110,8 @@ export class AgentSession {
     // 整场实验共享的模型调用预算
     const limit = Number(maxModelCalls);
     this.maxModelCalls = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : null;
+    // 跨实例共享预算：传 { used, limit } 对象，多 harness 共用同一个计数器
+    this.budgetRef = budget && typeof budget === 'object' ? budget : null;
     this.modelCalls = 0;
     this.halted = false;
 
@@ -120,6 +124,24 @@ export class AgentSession {
 
     this.lastRun = null;
     this.messages = this.#freshHistory('');
+  }
+
+  // ---- 预算：支持跨实例共享的计数器（budgetRef） ----
+  #budgetLimit() {
+    if (this.budgetRef) {
+      const shared = Number(this.budgetRef.limit);
+      if (Number.isFinite(shared) && shared > 0) return Math.floor(shared);
+    }
+    return this.maxModelCalls;
+  }
+
+  #budgetUsed() {
+    return this.budgetRef ? Number(this.budgetRef.used) || 0 : this.modelCalls;
+  }
+
+  #bumpModelCall() {
+    this.modelCalls += 1;
+    if (this.budgetRef) this.budgetRef.used = (Number(this.budgetRef.used) || 0) + 1;
   }
 
   #explicitSystem() {
@@ -173,6 +195,34 @@ export class AgentSession {
 
   get history() {
     return this.messages;
+  }
+
+  /**
+   * 原地替换对话历史（跨期压缩 / 交接）。
+   *
+   * 与 `createHarness({ messages })` 的区别：这里不新建 harness —— 同一条轨迹、
+   * 同一份指标、同一个预算计数器继续用。配对校验与恢复时一致。
+   *
+   * @param {{messages: Array, note?: string}} input
+   * @returns {{before: number, after: number}}
+   */
+  compact({ messages, note = null } = {}) {
+    if (!Array.isArray(messages) || messages.length === 0) {
+      throw new Error('compact 需要一个非空的 messages 数组');
+    }
+    const next =
+      messages[0]?.role === 'system'
+        ? clone(messages)
+        : [{ role: 'system', content: this.messages[0]?.content ?? this.#systemPrompt('') }, ...clone(messages)];
+
+    // 手工拼历史最容易破坏 tool_calls 与 tool 结果的配对，这里强制校验
+    validateMessages(next);
+
+    const before = this.messages.length;
+    this.messages = next;
+    this.trace.event('compacted', { before, after: next.length, note });
+    this.#notify('afterCompact', { before, after: next.length, note });
+    return { before, after: next.length };
   }
 
   reset() {
@@ -245,11 +295,12 @@ export class AgentSession {
         usage: delta.usage,
         llmCalls: delta.llmCalls,
         modelCalls: delta.llmCalls,
-        budget: this.maxModelCalls
+        budget: this.#budgetLimit()
           ? {
-              limit: this.maxModelCalls,
-              used: this.modelCalls,
-              remaining: Math.max(0, this.maxModelCalls - this.modelCalls),
+              limit: this.#budgetLimit(),
+              used: this.#budgetUsed(),
+              remaining: Math.max(0, this.#budgetLimit() - this.#budgetUsed()),
+              shared: Boolean(this.budgetRef),
             }
           : null,
         toolStats: delta.toolStats,
@@ -322,14 +373,15 @@ export class AgentSession {
 
     for (let round = 1; round <= this.cfg.maxRounds; round += 1) {
       // 预算检查：不再发请求，保留部分结果
-      if (this.maxModelCalls !== null && this.modelCalls >= this.maxModelCalls) {
+      if (this.#budgetLimit() !== null && this.#budgetUsed() >= this.#budgetLimit()) {
         this.halted = true;
         this.trace.event('budget_exhausted', {
           round,
-          limit: this.maxModelCalls,
-          used: this.modelCalls,
+          limit: this.#budgetLimit(),
+          used: this.#budgetUsed(),
+          shared: Boolean(this.budgetRef),
         });
-        const text = `[harness] 达到 maxModelCalls 上限（${this.maxModelCalls} 次），已停止发请求；本轮结果不完整。`;
+        const text = `[harness] 达到 maxModelCalls 上限（${this.#budgetLimit()} 次），已停止发请求；本轮结果不完整。`;
         return snapshotRun('budget_exhausted', round - 1, text).answer;
       }
 
@@ -355,7 +407,7 @@ export class AgentSession {
         chars: this.messages.reduce((sum, item) => sum + String(item.content ?? '').length, 0),
         virtual_now: this.world?.now ?? null,
       });
-      this.modelCalls += 1;
+      this.#bumpModelCall();
       try {
         response = await this.llm.chat({ messages: this.messages, tools: toolDecls });
       } catch (err) {

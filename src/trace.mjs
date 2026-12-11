@@ -37,6 +37,21 @@ export class Trace {
     this.echo.log(message);
   }
 
+  /**
+   * 审计通道：写进与轨迹分开的文件，永不进 messages。
+   * 给「只归档、不给模型看」的数据用（长期实验的设备记录、宿主侧决策依据）。
+   */
+  async audit(kind, payload = {}) {
+    const dir = this.auditDir ?? path.join(this.dir, '..', 'audit');
+    await fs.mkdir(dir, { recursive: true });
+    const file = this.auditFile ?? path.join(dir, `${this.runId}.jsonl`);
+    const line = `${JSON.stringify({ ts: new Date().toISOString(), runId: this.runId, kind, payload })}\n`;
+    await fs.appendFile(file, line, 'utf8');
+    this.auditFile = file;
+    this.event('audit_written', { kind, bytes: Buffer.byteLength(line, 'utf8'), file });
+    return { file, bytes: Buffer.byteLength(line, 'utf8') };
+  }
+
   async flush() {
     await this.queue;
   }
