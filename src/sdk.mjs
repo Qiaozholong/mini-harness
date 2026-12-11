@@ -106,12 +106,25 @@ export async function createHarness(options = {}) {
   });
   await registry.load();
 
-  // 白名单写错名字要立刻报错，而不是静默少一个工具
+  // 加载失败要说出来，别只留在 loadErrors 里（issue #8）
+  if (!silent && registry.loadErrors.length) {
+    console.error(`[harness] ${registry.loadErrors.length} 个工具文件加载失败：`);
+    for (const item of registry.loadErrors) {
+      const file = String(item.file).split(/[\\/]/).pop();
+      console.error(`  - ${file}: ${item.error}`);
+    }
+  }
+
+  // 白名单写错名字要立刻报错，并说明「为什么没加载成功」
   if (Array.isArray(tools) && tools.length) {
     const unknown = registry.unknownWhitelistNames();
     if (unknown.length) {
+      const details = unknown.map((name) => {
+        const failure = registry.loadErrors.find((item) => String(item.file).includes(name));
+        return failure ? `${name}（加载失败：${failure.error}）` : `${name}（没有对应的工具文件）`;
+      });
       throw new Error(
-        `工具白名单里存在未注册的名字：${unknown.join(', ')}（可用：${registry.allNames().join(', ') || '无'}）`,
+        `工具白名单里存在未注册的名字：${details.join('；')}（可用：${registry.allNames().join(', ') || '无'}）`,
       );
     }
   }

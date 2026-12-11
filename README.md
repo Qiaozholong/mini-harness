@@ -3,6 +3,8 @@
 实验用最小 agent harness：**多轮工具循环 + 记忆 + 知识库 + 可自定义黑盒工具**。
 零依赖，只用 Node 标准库（Node ≥ 20.6）。
 
+> 要在这个仓库里改代码的 agent 请先读 [AGENTS.md](./AGENTS.md)（快速上手版：硬规则、落点、踩过的坑）。
+
 ## 它是什么
 
 一个故意「看得少」的 harness：
@@ -14,17 +16,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.8.1`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.9.0`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 43 个（代码 17 + 库入口 1 + 配置/文档 6 + 测试 10 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 6659 行：代码+测试+示例 6110、文档与知识库样例 549 |
+| 文件 | 45 个（代码 17 + 库入口 1 + 配置/文档 7 + 测试 11 + 示例 6 + 工具与知识库样例 3） |
+| 行数 | 6932 行：代码+测试+示例 6298、文档 634（含 [AGENTS.md](./AGENTS.md)） |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 73 项（10 套），均无需 API key |
+| 自测项 | 78 项（11 套），均无需 API key |
 | 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -57,6 +59,9 @@
 | `http` 真连模式 | **已实测** | 真连验收 ①–⑦：本地 node:http 上游，200/插值/body/500/超时/端口不通/纯文本 |
 | 世界与虚拟时钟 | **已实测** | 世界验收 ①–⑥：共享实例、观察/动作分离、虚拟与真实耗时分开、快照续时 |
 | 记忆模式与观察者 | **已实测** | 记忆验收 ①–⑥：auto/manual/off、user-prefix 注入、观察者只读且抛错不中断 |
+| 模块工具每实例状态 `ctx.state` | **已实测** | 工具上下文验收 ①–②：同实例累积、跨实例隔离（对照 `globalThis` 会串） |
+| 业务失败表达 `__outcome` | **已实测** | 工具上下文验收 ③：提取为 `outcome`、`ok=false`、标记从回灌内容剥离 |
+| 加载失败可见 | **已实测** | 工具上下文验收 ④–⑤：白名单报错带原因、`silent:false` 打印清单 |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -118,6 +123,7 @@
 | `0.7.0` | 快照 / 恢复 / 分叉（A 项）：`snapshot()` / `createHarness({ restore })` / `fork({afterRound})`；快照含消息、预算计数、随机流位置、记忆整库、指标、工具调用计数器、配置与「不可恢复清单」；恢复前强制 `validateMessages` 配对校验；验收 `snapshot-acceptance.mjs`；自测共 49 项 |
 | `0.8.0` | 关闭两项未验证并补齐 B/D：`http` 真连模式用本地 `node:http` 上游验完 7 项（200/插值/body/500/超时/端口不通/纯文本）；B 项 `world` + 虚拟时钟（观察/动作分离、虚拟与真实耗时分开、随快照恢复、示例 `greenhouse-world.mjs`）；D 项 `memoryMode` / `memoryInjection` / 只读观察者与 `memory_recall`·`context` 事件；验收 `http-acceptance.mjs` / `world-acceptance.mjs` / `memory-acceptance.mjs`；自测共 68 项 |
 | `0.8.1` | 关闭最后两项：`tool_create` 产物在**子进程真重启**后仍能复加载（验收 5 项，含重复注册 `NAME_TAKEN`、白名单精确生效）；真实模型批量补到 **n=20/组**并记录统计（A 重测 0/20、B 重测 20/20，tokens 1.83×）；自测共 73 项 |
+| `0.9.0` | 处理 issue #3 / #4 / #8：模块工具拿到每实例 `ctx.state`（替代 `globalThis`）、业务失败可用 `__outcome` 表达并从回灌内容剥离、工具加载失败在 `silent:false` 时打印且白名单报错带上具体原因；新增 [AGENTS.md](./AGENTS.md)（agent 快速上手版）；验收 `tool-context-acceptance.mjs`（5 项）；自测共 78 项 |
 
 重新验证：
 
@@ -132,6 +138,7 @@ node test/http-acceptance.mjs                                 # 7 项真连验�
 node test/world-acceptance.mjs                                # 6 项世界与虚拟时钟验收，无需 key
 node test/memory-acceptance.mjs                               # 6 项记忆与观察者验收，无需 key
 node test/tool-create-reload.mjs                              # 5 项运行期注册复加载验收，无需 key
+node test/tool-context-acceptance.mjs                         # 5 项工具上下文验收（#3/#4/#8），无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
 node examples/greenhouse-world.mjs --cycles 6                 # 虚拟时钟长期任务示例
 node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
@@ -472,7 +479,8 @@ CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结�
 package.json          type=module / main=index.mjs / npm scripts
 .env.example          环境变量模板（复制成 .env 填 key）
 .gitignore            挡住 .env / logs / memory / workspace
-README.md             本文档
+README.md             本文档（人类）
+AGENTS.md             agent 快速上手版（硬规则 / 落点 / 踩过的坑）
 index.mjs             库入口：export createHarness / runOnce / 各模块
 src/
   index.mjs          CLI 入口：单次任务 / REPL / --json，参数解析
@@ -508,6 +516,7 @@ test/
   world-acceptance.mjs 6 项世界与虚拟时钟验收
   memory-acceptance.mjs 6 项记忆模式与观察者验收
   tool-create-reload.mjs 5 项运行期注册复加载验收（含子进程重启）
+  tool-context-acceptance.mjs 5 项工具上下文验收（#3 实例状态 / #4 __outcome / #8 加载失败可见）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -569,7 +578,27 @@ export const meta = {
   latencyMs: [200, 500],
 };
 
-export default async ({ city }) => ({ city, temp: 9, condition: '多云' });
+export default async ({ city }, ctx) => ({ city, temp: 9, condition: '多云' });
+```
+
+第二个参数 `ctx` 上有什么（都是**每实例**提供的，别用 `globalThis`）：
+
+| 字段 | 说明 |
+|---|---|
+| `ctx.state` | 本 harness 实例独有的可变对象，跨调用保持、跨实例隔离（issue #3） |
+| `ctx.world` | 该实例的 world（虚拟时钟 / 观察 / 动作），两个 harness 互不影响 |
+| `ctx.rng` | 该实例的种子随机源（`next` / `int` / `chance` / `pick`） |
+| `ctx.round` | 当前轮次 |
+| `ctx.observers` | 只读观察者表（内置工具用得到，一般工具不需要碰） |
+
+**`ok` 的语义**（issue #4）：模块工具的 `ok` **只表示调用是否正常完成**，恒为 `true`；抛错才是 `callOk: false`。
+
+业务失败请在返回体里声明 `__outcome`，registry 会把它提取成 `outcome` 并从回灌内容里剥掉：
+
+```js
+export default async () => ({ __outcome: 'INPUT_CONFLICT', error: 'INPUT_CONFLICT', detail: '用户正在输入' });
+// → 模型看到 {"error":"INPUT_CONFLICT","detail":"用户正在输入"}
+// → 指标里 outcome='INPUT_CONFLICT'、ok=false、callOk=true
 ```
 
 ## 运行期自定义工具
@@ -672,7 +701,10 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 运行期注册复加载：① `tool_create` 落盘 ② 新 harness 从磁盘重新加载并可调用（声明不外泄实现）
 ③ **子进程真重启**后仍能加载调用 ④ 重复注册返回 `NAME_TAKEN` ⑤ 重启后白名单精确生效
 
-十个脚本都在系统临时目录里跑（真连验收额外在本机起一个 `node:http` 上游），不污染仓库。
+工具上下文（#3 / #4 / #8）：① `ctx.state` 同实例累积 ② 两个 harness 的 `ctx.state` 隔离（对照 `globalThis` 会串）
+③ `__outcome` 提取为 `outcome` 且从回灌内容剥离 ④ 白名单引用加载失败的工具时报错带原因 ⑤ `silent:false` 打印加载失败清单
+
+十一个脚本都在系统临时目录里跑（真连验收额外在本机起一个 `node:http` 上游），不污染仓库。
 
 ## 许可
 
