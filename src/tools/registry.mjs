@@ -42,6 +42,14 @@ export class ToolRegistry {
     this.blackboxes = new Map();
     this.modules = new Map();
     this.loadErrors = [];
+    // 模块工具的每实例状态：同一 harness 内共享，跨 harness 隔离（替代 globalThis）
+    this.instanceState = new Map();
+  }
+
+  /** 取某个工具的每实例状态对象（首次访问时创建） */
+  stateFor(name) {
+    if (!this.instanceState.has(name)) this.instanceState.set(name, {});
+    return this.instanceState.get(name);
   }
 
   async load() {
@@ -313,12 +321,26 @@ export class ToolRegistry {
           ...ctx,
           rng: ctx.rng ?? this.rng,
           world: ctx.world ?? this.world,
+          // 每实例状态：不要用 globalThis，两个 harness 会串
+          state: this.stateFor(name),
         });
+
+        // 业务失败：允许在返回体里声明 __outcome（会被提取，并从回灌内容里移除）
+        const declared =
+          output && typeof output === 'object' && !Array.isArray(output) && typeof output.__outcome === 'string'
+            ? output.__outcome
+            : null;
+        let payload = output;
+        if (declared) {
+          payload = { ...output };
+          delete payload.__outcome;
+        }
         return {
           ...base,
-          content: typeof output === 'string' ? output : JSON.stringify(output),
-          ok: true,
-          outcome: 'ok',
+          content: typeof payload === 'string' ? payload : JSON.stringify(payload),
+          // ok 表示「调用是否正常完成」；业务结果看 outcome / 返回体
+          ok: declared ? declared === 'ok' : true,
+          outcome: declared ?? 'ok',
           elapsedMs: Date.now() - startedAt,
           kind: 'module',
         };
