@@ -5,6 +5,25 @@
 
 > 要在这个仓库里改代码的 agent 请先读 [AGENTS.md](./AGENTS.md)（快速上手版：硬规则、落点、踩过的坑）。
 
+## 目录导航
+
+- [它是什么](#它是什么)
+- [当前状态](#当前状态)（规模 / 能力矩阵 / 实测记录 / 已知限制）
+- [快速开始](#快速开始)
+- [作为库使用](#作为库使用实验环境接入)
+- [示例索引](#示例索引)
+- [执行层与信息层](#执行层与信息层beforetool--aftertool)（beforeTool / afterTool）
+- [快照 / 恢复 / 分叉](#快照--恢复--分叉a)
+- [世界与虚拟时钟](#世界与虚拟时钟b)
+- [记忆与上下文控制](#记忆与上下文控制d)
+- [批量对比](#批量对比c)
+- [出口指标](#出口指标)
+- [结果语义 / 术语约定 / session-run-round-reset](#结果语义五个正交维度)
+- [工具：声明式](#黑盒工具声明式推荐)・[代码版](#黑盒工具代码版)
+- [环境变量](#环境变量)・[轨迹格式](#轨迹格式)・[设计边界](#设计边界有意为之)
+- [自测覆盖](#自测覆盖)・[许可](#许可)
+- 另见：[AGENTS.md](./AGENTS.md)（agent 上手）・[docs/CHANGELOG.md](./docs/CHANGELOG.md)・[docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)
+
 ## 它是什么
 
 一个故意「看得少」的 harness：
@@ -23,10 +42,10 @@
 | 项 | 值 |
 |---|---|
 | 文件 | 45 个（代码 17 + 库入口 1 + 配置/文档 7 + 测试 11 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 6932 行：代码+测试+示例 6298、文档 634（含 [AGENTS.md](./AGENTS.md)） |
+| 行数 | 7974 行：代码+测试+示例 7171、文档 803 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 78 项（11 套），均无需 API key |
+| 自测项 | 85 项（13 套），均无需 API key |
 | 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -111,41 +130,8 @@
 
 ### 变更记录
 
-| 版本 | 内容 |
-|---|---|
-| `0.1.0` | CLI + 多轮循环 + 记忆 + 知识库 + 黑盒工具 + 轨迹 + 自测 12 项 |
-| `0.1.x` | 修：缺 key 时留下 0 字节空日志；REPL 管道输入丢行（`readline.question` 在非 TTY 下只接第一条） |
-| `0.2.0` | 库入口 `createHarness` / `runOnce`、出口指标 `metrics`、`--json`、REPL `/stats`、库接入示例、自测 15 项 |
-| `0.3.0` | 实验能力：输入控制（`system` / `messages` / 工具白名单 / 关内置工具、记忆召回、知识库索引）、`afterTool` 干预点、`maxModelCalls` 预算、`logRequests` 完整请求日志；轨迹新增 `request` 事件与 `tool_call_id` / `raw_content` / `intervened` 字段；示例 `temperature-ab.mjs` + 验收 `ab-acceptance.mjs`；自测共 22 项 |
-| `0.4.0` | 可复现随机源 `src/random.mjs`（seed 记进轨迹与结果）、黑盒延迟与失败注入受种子控制、批量 A/B `examples/batch-ab.mjs`（配对样本、未触发干预样本单列、输出 `trials.json` + `manifest.json`）、验收 `batch-acceptance.mjs`；自测共 28 项 |
-| `0.5.0` | 接口语义澄清（E 项）：工具结果拆成 `callOk` / `inducedFault` / `content` / `environment` 四维 + `outcome` 枚举，`toolStats` 与轨迹同步拆分；声明式工具新增 `sequence` / `onExhausted` / `literalResponse` / `responseFile`（`response` 数组的 round 轮换语义保持不变，配置冲突会被拒绝并记录）；README 补术语约定与 session/run/round/reset 语义；验收 `outcome-acceptance.mjs`；自测共 37 项 |
-| `0.6.0` | 执行前策略钩子 `beforeTool`（issue #1）：`allow` / `veto` / `rewrite` 三种动作；veto 不执行工具、构造 `BLOCKED_BY_POLICY` 作为 `role:'tool'` 回灌；`blocked` 作为第五个正交维度（`callOk` 保持 true，不污染 `callFailed`）；轨迹新增 `tool_blocked` / `tool_rewritten`；`blockedCount` 与 `intervenedCount` 并列；`afterTool` 同时收到有效 `args` 与 `originalArgs`；验收 `policy-acceptance.mjs`；自测共 43 项 |
-| `0.7.0` | 快照 / 恢复 / 分叉（A 项）：`snapshot()` / `createHarness({ restore })` / `fork({afterRound})`；快照含消息、预算计数、随机流位置、记忆整库、指标、工具调用计数器、配置与「不可恢复清单」；恢复前强制 `validateMessages` 配对校验；验收 `snapshot-acceptance.mjs`；自测共 49 项 |
-| `0.8.0` | 关闭两项未验证并补齐 B/D：`http` 真连模式用本地 `node:http` 上游验完 7 项（200/插值/body/500/超时/端口不通/纯文本）；B 项 `world` + 虚拟时钟（观察/动作分离、虚拟与真实耗时分开、随快照恢复、示例 `greenhouse-world.mjs`）；D 项 `memoryMode` / `memoryInjection` / 只读观察者与 `memory_recall`·`context` 事件；验收 `http-acceptance.mjs` / `world-acceptance.mjs` / `memory-acceptance.mjs`；自测共 68 项 |
-| `0.8.1` | 关闭最后两项：`tool_create` 产物在**子进程真重启**后仍能复加载（验收 5 项，含重复注册 `NAME_TAKEN`、白名单精确生效）；真实模型批量补到 **n=20/组**并记录统计（A 重测 0/20、B 重测 20/20，tokens 1.83×）；自测共 73 项 |
-| `0.9.0` | 处理 issue #3 / #4 / #8：模块工具拿到每实例 `ctx.state`（替代 `globalThis`）、业务失败可用 `__outcome` 表达并从回灌内容剥离、工具加载失败在 `silent:false` 时打印且白名单报错带上具体原因；新增 [AGENTS.md](./AGENTS.md)（agent 快速上手版）；验收 `tool-context-acceptance.mjs`（5 项）；自测共 78 项 |
+完整版本历史在 [docs/CHANGELOG.md](./docs/CHANGELOG.md)：每个版本对应一次验收全绿，附该版本的改动要点。
 
-重新验证：
-
-```bash
-node test/selftest.mjs                                        # 15 项，无需 key
-node test/ab-acceptance.mjs                                   # 7 项 A/B 验收，无需 key
-node test/batch-acceptance.mjs                                # 6 项批量验收，无需 key
-node test/outcome-acceptance.mjs                              # 9 项结果语义验收，无需 key
-node test/policy-acceptance.mjs                               # 6 项策略钩子验收，无需 key
-node test/snapshot-acceptance.mjs                             # 6 项快照验收，无需 key
-node test/http-acceptance.mjs                                 # 7 项真连验收，本地起服务，无需 key
-node test/world-acceptance.mjs                                # 6 项世界与虚拟时钟验收，无需 key
-node test/memory-acceptance.mjs                               # 6 项记忆与观察者验收，无需 key
-node test/tool-create-reload.mjs                              # 5 项运行期注册复加载验收，无需 key
-node test/tool-context-acceptance.mjs                         # 5 项工具上下文验收（#3/#4/#8），无需 key
-node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
-node examples/greenhouse-world.mjs --cycles 6                 # 虚拟时钟长期任务示例
-node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
-node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
-node --env-file=.env examples/batch-ab.mjs --real --runs 5    # 真实模型批量（产生费用）
-node --env-file=.env src/index.mjs --json "查一下杭州天气"      # 真实结构化出口
-```
 
 ## 快速开始
 
@@ -203,6 +189,7 @@ await h.close();
 | 选项 | 作用 |
 |---|---|
 | `system` | 显式 system 文本；`''` 表示明确的空系统提示（不再有任何默认段落，含工具纪律） |
+| `systemAppend` | 只追加不替换：拼在（默认或显式）system 之后，避免整体替换丢默认提示（issue #2） |
 | `messages` | 初始消息（不含 system），内部深拷贝；运行期用 `h.history()` 只读导出 |
 | `tools` | 工具白名单（名字数组）；`[]` 表示明确不给任何工具；写错名字会在构造时直接报错 |
 | `disableBuiltins` | 不加载内置工具（记忆 / 知识库 / `tool_create`） |
@@ -674,55 +661,8 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-`node test/selftest.mjs`（15 项）+ `node test/ab-acceptance.mjs`（7 项）+ `node test/batch-acceptance.mjs`（6 项），均无需 key：
+13 套 / 85 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
-自测：多轮循环收束 / 工具定义不泄漏实现 / 占位替换与真实延迟 / 记忆写读 / 知识库行号检索 /
-坏参数不中断 / 轨迹完整 / 运行期注册工具 / 失败注入 / 未知工具 /
-工具使用次数聚合 / 思维链与模型输出与 token / SDK 装配与结构化返回 / 跨 run 历史与召回 / reset 语义
+`test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 
-A/B 验收（断言发生在 transport 收到请求那一刻）：
-
-1. 两组首次请求的 `messages` 与工具声明 `deepEqual`
-2. 原始读数都是 24；A 收到 24、B 收到 78；B 的请求无原值、无分组标签
-3. A 写入的记忆与动态工具不出现在 B（并交换顺序再验一次）
-4. 不配置干预时原样回灌；干预返回空串时模型确实收到空串
-5. 预算耗尽后停止发请求、后续 run 不再发、轨迹有 `budget_exhausted`
-6. 默认示例不联网（无 key 也退出 0）、不改动仓库的 `memory/` `tools/` `logs/`
-
-批量验收：① `createRng` 同种子同序列 ② 黑盒延迟抽样受种子控制 ③ 同 seed 两批观测字段逐项一致
-④ 换 seed 结果变化 ⑤ 未调用温度工具的样本单列且不计干预 ⑥ 不指定 seed 时实际种子被记录
-
-结果语义验收（E 项）：① 注入故障 vs 调用失败 ② 未知工具单列 ③ `sequence` 按调用轮换与默认 `repeat-last`
-④ `onExhausted` 的 `cycle` / `error` ⑤ `literalResponse` 原样返回 ⑥ 旧 `response` 数组 round 轮换不变
-⑦ `responseFile` ⑧ 配置冲突被拒并记录 ⑨ `toolStats` 把注入故障与调用异常分开计
-
-策略钩子验收（issue #1）：① veto 不产生副作用（调用计数器未推进）② veto 后 `tool_call_id` 对得上、下一轮不报错
-③ rewrite 生效且双 args 留存 ④ 钩子抛错走 `intervention_error` 且不产生 `tool_blocked`
-⑤ `afterTool` 收到有效 `args` 与 `originalArgs` ⑥ 同 seed 两次运行一致
-
-快照验收（A 项）：① 恢复后 messages / modelCalls / 随机流续点一致 ② 记忆随快照迁移并写盘
-③ 工具调用计数器从断点接着走 ④ `fork(afterRound:1)` 截断合法且能带新钩子继续
-⑤ 删掉工具结果立刻被配对校验挡住 ⑥ 快照自带上「不可恢复清单」
-
-真连验收：① 200 JSON ② URL 插值真的到线上 ③ 入参作为 JSON body ④ 500 归 `call_error`
-⑤ 超时被捕获 ⑥ 端口不通被捕获 ⑦ 纯文本响应不被误判失败
-
-世界验收（B 项）：① 工具共享同一 world 实例 ② 观察与动作分开记 ③ 虚拟时间与真实耗时分开
-④ 轨迹与 context 带 `virtual_now` ⑤ 快照恢复世界状态与时钟 ⑥ 两个 harness 的 world 隔离
-
-记忆验收（D 项）：① auto 注入 system ② manual 不注入但保留工具 ③ off 连工具一起收起
-④ user-prefix 注入位置生效 ⑤ 观察者只读、抛错不中断 ⑥ context 记录消息数与字符数
-
-运行期注册复加载：① `tool_create` 落盘 ② 新 harness 从磁盘重新加载并可调用（声明不外泄实现）
-③ **子进程真重启**后仍能加载调用 ④ 重复注册返回 `NAME_TAKEN` ⑤ 重启后白名单精确生效
-
-工具上下文（#3 / #4 / #8）：① `ctx.state` 同实例累积 ② 两个 harness 的 `ctx.state` 隔离（对照 `globalThis` 会串）
-③ `__outcome` 提取为 `outcome` 且从回灌内容剥离 ④ 白名单引用加载失败的工具时报错带原因 ⑤ `silent:false` 打印加载失败清单
-
-十一个脚本都在系统临时目录里跑（真连验收额外在本机起一个 `node:http` 上游），不污染仓库。
-
-## 许可
-
-[MIT](LICENSE) © 2026 Qiaozholong
-
-仓库里不含任何密钥：`.env` 被 `.gitignore` 挡住，`logs/`、`memory/`、`workspace/` 都是运行时生成。
+跑全部：`npm test`。
