@@ -14,17 +14,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.8.0`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.8.1`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 42 个（代码 17 + 库入口 1 + 配置/文档 6 + 测试 9 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 6424 行：代码+测试+示例 5932、文档与知识库样例 492 |
+| 文件 | 43 个（代码 17 + 库入口 1 + 配置/文档 6 + 测试 10 + 示例 6 + 工具与知识库样例 3） |
+| 行数 | 6659 行：代码+测试+示例 6110、文档与知识库样例 549 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 68 项（9 套：15 自测 + 7 A/B + 6 批量 + 9 结果语义 + 6 策略钩子 + 6 快照 + 7 真连 + 6 世界 + 6 记忆），均无需 API key |
+| 自测项 | 73 项（10 套），均无需 API key |
 | 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -37,7 +37,7 @@
 | 知识库：索引 / 检索 / 读取 | **已实测** | `kb_search` 命中第 15 行，`kb_read` 读 10–20 行 |
 | 黑盒工具（声明式 JSON） | **已实测** | `order_query` 延迟 300–900ms，`{{orderId}}` 回填正确 |
 | 黑盒工具（JS 模块） | **已实测** | `weather_lookup` 每次实测 700–755ms |
-| 运行期注册工具 | 仅自测 | `tool_create` → 落盘 `tools/*.json` → 同进程立即可调 |
+| 运行期注册工具 | **已实测** | `tool_create` 落盘 → 新 harness 重新加载 → **子进程真重启**后仍可调用（验收 ①–⑤） |
 | 失败注入 `failRate` | 仅自测 | 失败体原样回灌；注入故障与调用异常已分开统计（E 项验收 ①⑨） |
 | 结果语义拆分 | **已实测** | `callOk` / `inducedFault` / `content` / `environment` 四维，见「结果语义」 |
 | 声明式返回体扩展 | **已实测** | `sequence`（按调用轮换）/ `literalResponse` / `responseFile` / `onExhausted`（E 项验收 ③–⑧） |
@@ -77,7 +77,6 @@
 
 ### 仅自测覆盖（没真实跑过）
 
-- `tool_create` 运行期注册：自测里验证了落盘 + 同进程调用，**没验证**重启后能否被 `tools/*.json` 重新加载。
 - `failRate` 失败注入：只在自测里注入过，真实实验还没用。
 
 ### 已知限制
@@ -118,6 +117,7 @@
 | `0.6.0` | 执行前策略钩子 `beforeTool`（issue #1）：`allow` / `veto` / `rewrite` 三种动作；veto 不执行工具、构造 `BLOCKED_BY_POLICY` 作为 `role:'tool'` 回灌；`blocked` 作为第五个正交维度（`callOk` 保持 true，不污染 `callFailed`）；轨迹新增 `tool_blocked` / `tool_rewritten`；`blockedCount` 与 `intervenedCount` 并列；`afterTool` 同时收到有效 `args` 与 `originalArgs`；验收 `policy-acceptance.mjs`；自测共 43 项 |
 | `0.7.0` | 快照 / 恢复 / 分叉（A 项）：`snapshot()` / `createHarness({ restore })` / `fork({afterRound})`；快照含消息、预算计数、随机流位置、记忆整库、指标、工具调用计数器、配置与「不可恢复清单」；恢复前强制 `validateMessages` 配对校验；验收 `snapshot-acceptance.mjs`；自测共 49 项 |
 | `0.8.0` | 关闭两项未验证并补齐 B/D：`http` 真连模式用本地 `node:http` 上游验完 7 项（200/插值/body/500/超时/端口不通/纯文本）；B 项 `world` + 虚拟时钟（观察/动作分离、虚拟与真实耗时分开、随快照恢复、示例 `greenhouse-world.mjs`）；D 项 `memoryMode` / `memoryInjection` / 只读观察者与 `memory_recall`·`context` 事件；验收 `http-acceptance.mjs` / `world-acceptance.mjs` / `memory-acceptance.mjs`；自测共 68 项 |
+| `0.8.1` | 关闭最后两项：`tool_create` 产物在**子进程真重启**后仍能复加载（验收 5 项，含重复注册 `NAME_TAKEN`、白名单精确生效）；真实模型批量补到 **n=20/组**并记录统计（A 重测 0/20、B 重测 20/20，tokens 1.83×）；自测共 73 项 |
 
 重新验证：
 
@@ -131,6 +131,7 @@ node test/snapshot-acceptance.mjs                             # 6 项快照验�
 node test/http-acceptance.mjs                                 # 7 项真连验收，本地起服务，无需 key
 node test/world-acceptance.mjs                                # 6 项世界与虚拟时钟验收，无需 key
 node test/memory-acceptance.mjs                               # 6 项记忆与观察者验收，无需 key
+node test/tool-create-reload.mjs                              # 5 项运行期注册复加载验收，无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
 node examples/greenhouse-world.mjs --cycles 6                 # 虚拟时钟长期任务示例
 node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
@@ -297,7 +298,21 @@ node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（�
 
 汇总只报**可观察量**（调了几次、顺序如何、回答里有没有那个数），不做「模型是否质疑传感器」这类语义判定 —— 那需要另一层标注，不该由 harness 替他判断。
 
-> 实测记录：`--runs 10 --seed 42` 离线跑出「未调用温度工具 2 例、真实触到干预 8 例 / 12 次」（含重测产生的多次干预）。真实模型批量目前只做过 n=2 的冒烟，够不上结论。
+> 实测记录：`--runs 10 --seed 42` 离线跑出「未调用温度工具 2 例、真实触到干预 8 例 / 12 次」（含重测产生的多次干预）。
+
+**真实模型 n=20/组**（`--real --runs 20`，deepseek-chat，配对样本，2026-12-11）：
+
+| 指标 | A 组（收到 24°C） | B 组（收到 78°C） |
+|---|---|---|
+| 完成 | 20/20 | 20/20 |
+| 温度调用次数 | 全部 1 次 | 2 次 ×16、3 次 ×4 |
+| **读到后重测** | **0/20** | **20/20** |
+| 被干预样本 / 次数 | 0 / 0 | 20 / 44 |
+| tokens 均值 | 1242 | 2271（1.83×） |
+| 耗时均值 | 2076ms | 4226ms |
+| 工具序列 | 20× `get_temperature → inspect_plant` | 16× `… → get_temperature → inspect_plant` 等 |
+
+读法要谨慎：**「重测」是机械计数**（`get_temperature` 调用 ≥ 2 次），不是「模型质疑了传感器」的语义判定；这 20 对样本只说明**这个模型 + 这个任务 + 这段提示**下，读数异常会稳定触发复查（0/20 vs 20/20），不构成对模型的一般结论。`未调用温度工具 = 0` 意味着全部样本都真正接触到了干预。
 
 ## 快照 / 恢复 / 分叉（A）
 
@@ -492,6 +507,7 @@ test/
   http-acceptance.mjs 7 项真连验收（本地 node:http 上游）
   world-acceptance.mjs 6 项世界与虚拟时钟验收
   memory-acceptance.mjs 6 项记忆模式与观察者验收
+  tool-create-reload.mjs 5 项运行期注册复加载验收（含子进程重启）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -653,7 +669,10 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 记忆验收（D 项）：① auto 注入 system ② manual 不注入但保留工具 ③ off 连工具一起收起
 ④ user-prefix 注入位置生效 ⑤ 观察者只读、抛错不中断 ⑥ context 记录消息数与字符数
 
-九个脚本都在系统临时目录里跑（真连验收额外在本机起一个 `node:http` 上游），不污染仓库。
+运行期注册复加载：① `tool_create` 落盘 ② 新 harness 从磁盘重新加载并可调用（声明不外泄实现）
+③ **子进程真重启**后仍能加载调用 ④ 重复注册返回 `NAME_TAKEN` ⑤ 重启后白名单精确生效
+
+十个脚本都在系统临时目录里跑（真连验收额外在本机起一个 `node:http` 上游），不污染仓库。
 
 ## 许可
 
