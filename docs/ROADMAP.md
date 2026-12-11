@@ -17,31 +17,38 @@
 | issue #2/#7/#9/#11 | `systemAppend`；README 目录导航；测试口径机检；文档拆分 | 0.10.0 | `system-append-acceptance` / `meta-acceptance` |
 | issue #5 | `defer` + `deferResolver`：run 内挂起等外部决策 | 0.11.0 | `defer-acceptance` |
 | 费用 | Token 与费用统计：命中率、峰谷单价、逐 run 与整场汇总 | 0.12.0 | `cost-acceptance` |
+| Perennial 适配器 | 五工具接入 + 宿主循环 + 离线假模型实跑 | 0.13.0 | 实跑（`examples/perennial-adapter.mjs`） |
+| Perennial 四项缺口 | `compact` / `audit` / 共享预算 / `at`·`every` | 0.14.0 | `integration-gaps-acceptance` |
 
-## 二、下一步：Project Perennial 联调（已确认缺口）
+## 二、Project Perennial 联调（**四项缺口已补齐**，0.13–0.14）
 
-第二个实验 [Project-Perennial](https://github.com/Qiaozholong/Project-Perennial) 已备好离线环境，**未与 mini-harness 在线联调**。它照 v0.5 的契约写，需四项补齐（按它撞墙的顺序）：
+第二个实验 [Project-Perennial](https://github.com/Qiaozholong/Project-Perennial) 备好了离线环境，原按 v0.5 的契约写。它撞到的四个缺口，0.14.0 已全部实现并验收：
 
-| # | 缺口 | 现状 | 建议做法 |
-|---|---|---|---|
-| 1 | **历史替换 / 压缩**（`replaceConversationWithHandover`） | 只能 `createHarness({ restore: 快照, messages: 新历史 })` 绕，每期换一个 harness 实例、新轨迹文件 | 加 `h.compact({ messages, note })`：原地替换历史 + 重置 `context` 基线，保留同一轨迹 |
-| 2 | **不可见归档 / 审计通道** | 只有轨迹（事后看）与指标（进返回体） | 加 `h.audit(kind, payload)`：写独立文件 + 轨迹事件，**永不进 messages** |
-| 3 | **跨实例预算** | `maxModelCalls` 是每 harness 实例的，换实例就重置 | 允许传入共享计数器对象 `{ used: 0, limit: N }`，多实例共享 |
-| 4 | **定时抽象 `at` / `every`** | 用普通循环推进虚拟时间 | 它一周期 48 个半小时槽 × 90 天，已有真实重复 → 提供 `world.every('30m', fn)` / `world.at(t, fn)` 最小实现 |
+| # | 缺口 | 实现 | 版本 | 验收 |
+|---|---|---|---|---|
+| 1 | 历史替换 / 压缩 | `h.compact({ messages, note })`：原地替换 + 自动补 system + 配对校验 + `compacted` 事件；同轨迹/指标/预算继续 | 0.14.0 | 联调 ①–② |
+| 2 | 不可见归档 / 审计通道 | `h.audit(kind, payload)`：写 `audit/<runId>.jsonl`，**永不进 messages**，轨迹只记 `audit_written` | 0.14.0 | 联调 ③ |
+| 3 | 跨实例预算 | `createHarness({ budget: { used, limit } })`：多个 harness 共用一份计数器 | 0.14.0 | 联调 ④ |
+| 4 | 定时抽象 `at` / `every` | `world.every('30m', fn)` / `world.at('3d', fn)`：同步回调、可 cancel、一次性自动注销、抛错不中断 | 0.14.0 | 联调 ⑤–⑧ |
 
-**重复代码证据**（当时暂缓 F 的判据）：Perennial 自己实现了时钟推进、动作日志、断点重放、审计四类能力，其中三类（时钟 / 动作日志 / 重放）mini-harness 已有 —— 应复用而非各写一份。
+**重复代码证据**（当时暂缓 F 的判据）：Perennial 自己实现了时钟推进、动作日志、断点重放、审计四类能力，其中三类（时钟 / 动作日志 / 重放）mini-harness 已有 —— 应复用而非各写一份。这四项补齐后，Perennial 侧指南已同步更新（PR [Qiaozholong/Project-Perennial#6](https://github.com/Qiaozholong/Project-Perennial/pull/6)）。
 
-**适配器**：`examples/perennial-adapter.mjs`（**已完成，2026-12-11 实跑**）。契约与实证：
-- 五工具 `observe` / `history` / `control` / `read_note` / `append_note`，用 `ctx.state` 持有同一个 session 实例（**不再需要独立进程**，这是 #3 的红利）
-- 宿主循环 `while (!s.done()) { wake → h.run(renderWakeup) → finish → compact(handover) }`
+**适配器**：`examples/perennial-adapter.mjs`（**已完成，2026-12-11 实跑**）：
+
+- 五工具 `observe` / `history` / `control` / `read_note` / `append_note`，用 `ctx.state` 持有同一个 session 实例（**不再需要独立进程**，这是 issue #3 的红利）
+- 宿主循环 `while (!s.done()) { wake → h.run(renderWakeup) → finish → h.compact(handover) }`
 - 会话恢复用 `world.dump()` + `snapshot()`，不再手写「已封存条数 + 动作列表重放」
-
-实跑结论（`node examples/perennial-adapter.mjs --periods 3`，离线假模型）：
-
-- 五工具全部接上，`observe` 返回真实读数（D1 slot0 / 19.5 ℃ / 基质 54%），`control` 写进 Perennial 审计（3 条动作），`append_note` 落盘 3 条
-- 宿主循环 `wake → h.run → finish` 可用；`finish()` 推进到归档点时能拿到 152 字交接摘要（快进 141 个时段验证）
+- 实跑：`observe` 返回真实读数（D1 slot0 / 19.5 ℃ / 基质 54%），`control` 写进 Perennial 审计，`append_note` 落盘；`finish()` 推进到归档点可拿到 152 字交接摘要（快进 141 个时段验证）
 - **踩到的坑**：工具模块共享单例时，宿主若用 `?t=` 之类 cache-busting 去 import 同一个 helper，会拿到另一个模块实例，工具侧再懒创建一个 session 就会撞「目录非空」。必须用与工具模块相同的解析结果。
-- 仍缺的四项未变：`compact`、`audit` 通道、跨实例预算、`at`/`every`
+
+## 三、下一步
+
+| 项 | 触发条件 / 现状 |
+|---|---|
+| Perennial **真实模型侧**联调 | 适配器已就绪，只差把 transport 换成真实调用。一轮 D1（48 次唤醒）约 150–200 次调用，会花钱，建议先跑 2–3 个唤醒确认链路 |
+| `failRate` 真实实验 | 目前只在自测里注入过；想测「工具不可靠时模型怎么处理」才需要 |
+| 记忆的删除 / 去重 / 编辑 | 记忆膨胀到污染召回时才需要（现在只增不删） |
+| 审计文件轮转 | `audit/<runId>.jsonl` 目前只增不清理，长跑实验会堆积 |
 
 ## 三、明确暂缓（原 F 清单）
 

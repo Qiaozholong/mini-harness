@@ -19,6 +19,8 @@
 | `0.11.0` | issue #5：`deferResolver` + `beforeTool` 的 `defer` —— 挂起期间在 run 内 await 外部决策，approve 则执行、reject 则按策略拦截回灌；无解析器/解析器抛错都走 `intervention_error`，不静默放行；轨迹新增 `tool_deferred` / `tool_deferred_decided`，`run().deferredCount` 与 `blockedCount` 并列；验收 `defer-acceptance.mjs`（4 项）；自测共 89 项 |
 | `0.12.0` | Token 与费用统计：`src/cost.mjs`（按 Official 刊例价、峰谷时段、缓存命中/未命中拆分）+ `run().cost` + `h.cost()`；未知模型标 `assumedPricing`、节假日需自行传入；新增 `docs/ROADMAP.md`（A–F 现状 + Perennial 联调四项缺口 + 暂缓清单的判定规则）；验收 `cost-acceptance.mjs`（8 项）；自测共 97 项 |
 | `0.13.0` | `examples/perennial-adapter.mjs`：把 Project-Perennial 的五个工具（observe/history/control/read_note/append_note）接到 harness，宿主循环 wake→run→finish 跑通，跨期交接摘要可达；记录「模块单例不能 cache-busting」的坑；ROADMAP 标记适配器完成 |
+| `0.14.0` | Perennial 联调四项缺口补齐：`h.compact()` 原地压缩历史（同轨迹/指标/预算，含配对校验）、`h.audit()` 审计通道（写 `audit/<runId>.jsonl`，永不进 messages）、`budget: { used, limit }` 跨实例共享预算、`world.at/every` 虚拟时钟定时（同步回调、可 cancel、抛错不中断）；验收 `integration-gaps-acceptance.mjs`（8 项）；自测共 105 项 |
+| `0.14.1` | 文档一致性修复（无代码改动）：README 顶部版本号从 0.9.0 更正为 0.14.1；ROADMAP 第二节从「四项缺口待做」改为已完成并补 0.13/0.14 记录；CHANGELOG 补 0.13.0/0.14.0 两行；README「已知限制」由 14 条更新到 18 条（预算不含费用、`ctx.state`、`compact` 语义边界、定时器不可恢复、审计不轮转、Perennial 仅离线联调），「未做 / 下一步」按当前状态重写；清理误入库的 3 个 `.tmp-pr-*.mjs`，`.gitignore` 增加 `.tmp*` / `tmp/` / `audit/` |
 
 ## 重新验证
 
