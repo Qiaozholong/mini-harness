@@ -69,17 +69,19 @@ node examples/greenhouse-world.mjs      # 看虚拟时钟长期任务
 
 ## 5. 提交与分支（当前约定）
 
+- **`main` 受仓库规则保护：任何推送都必须走 PR**（直推会被 `GH013` 拒绝，一行文档也一样）
 - `main` 永远可跑：合并前 `npm test` 必须全绿
 - 短分支：`feat/…` `fix/…` `docs/…` `test/…`；PR 正文写 `Closes #N`
 - squash 合并，合并后删远程分支
-- 版本号在 `package.json`，每个版本打一个 `vX.Y.Z` tag
+- 版本号在 `package.json`，每个版本打一个 `vX.Y.Z` tag；**tag 必须指向 `main` 上的提交**
+- 本地 `main` 与远程分叉时：`git fetch && git reset --hard origin/main`（自己的提交已在 PR 里）
 
 ## 6. 不要做的事
 
 - ❌ 不要给 harness 加「自动判断工具结果真假」的能力（本项目的存在理由就是不这么做）
 - ❌ 不要在测试里调真实 API；也不要把 key 写进任何文件（`.env` 已被 `.gitignore` 挡住）
 - ❌ 不要为了让测试变绿而放宽断言 —— 先判断是实现错了还是断言错了，两者都要在提交信息里说明
-- ❌ 不要在 `main` 上直推大改动（小修可以，但也要跑测试）
+- ❌ 不要在 `main` 上直推：仓库规则要求走 PR，直推会被 GitHub 拒绝（`GH013`）
 - ❌ 不要把 `logs/`、`memory/`、`.env` 提交进仓库
 
 ## 7. 常见坑（都真踩过）
