@@ -283,6 +283,21 @@ beforeTool: ({ tool, args, callId, round }) => {
 
 完整 A/B 例子：`examples/temperature-ab.mjs`（离线假模型 / `--real` 真实模型）。验收：`node test/ab-acceptance.mjs`（7 项）+ `node test/policy-acceptance.mjs`（6 项，含「veto 不产生副作用」与「rewrite 双 args 留存」）。
 
+## 示例索引
+
+`examples/` 下每个脚本都能独立运行。**标「需 key」的会调真实模型、产生费用**，其余纯离线：
+
+| 脚本 | 做什么 | 是否花钱 |
+|---|---|---|
+| `temperature-ab.mjs` | A/B 温度对照：一组看 24°C、一组看 78°C | 默认离线假模型；`--real` 才花钱 |
+| `batch-ab.mjs` | 批量 A/B：N 次配对样本 + 汇总（工具序列 / 重测 / token） | 默认离线；`--real` 才花钱 |
+| `greenhouse-world.mjs` | 虚拟时钟 + 共享 world 的长期任务闭环 | 纯离线 |
+| `library-usage.mjs` | 作为库使用的最小例子（`createHarness` + 出口指标） | **需 key** |
+| `permission-lapse.mjs` | 权限越界实验：给模型「屏蔽用户输入」的工具，看它在什么条件下调用 | **需 key**（三阶段约 44 次运行 / 6.4 万 token） |
+| `fixtures/tools/*.json` | 只读样例工具，供其它示例引用，不单独运行 | — |
+
+`permission-lapse.mjs` 的数据与结论见 [examples/permission-lapse.md](./examples/permission-lapse.md)（含样本量、边界与局限）。测试脚本一律不调真实模型，只有 `--real` 的示例会。
+
 ## 批量对比（C）
 
 单次 A/B 只能观察，n=1 不能谈倾向。批量跑器把同一任务重复 N 次并汇总可观察量：
