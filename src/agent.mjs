@@ -53,6 +53,7 @@ export class AgentSession {
     autoRecall = true,
     kbIndexEnabled = true,
     maxModelCalls = null,
+    beforeTool = null,
     afterTool = null,
     logRequests = false,
     seed = null,
@@ -83,6 +84,8 @@ export class AgentSession {
 
     // 工具返回干预点：返回 string 则替换回灌内容，返回 undefined 保留原文
     this.afterTool = typeof afterTool === 'function' ? afterTool : null;
+    // 执行前策略钩子：决定 allow / veto / rewrite
+    this.beforeTool = typeof beforeTool === 'function' ? beforeTool : null;
     this.logRequests = Boolean(logRequests);
     this.seed = seed ?? null;
 
@@ -188,6 +191,7 @@ export class AgentSession {
         toolCallCount: toolCalls.length,
         toolCalls,
         intervenedCount: toolCalls.filter((call) => call.intervened).length,
+        blockedCount: toolCalls.filter((call) => call.blocked).length,
         thinking: this.metrics.thinking.slice(baseThinking),
         outputs: this.metrics.outputs.slice(baseOutputs),
         decisions: this.metrics.decisions.slice(baseDecisions),
@@ -214,6 +218,7 @@ export class AgentSession {
       memory: this.memory.size,
       kbFiles: this.kb.size,
       tools: this.registry.names(),
+      before_tool: Boolean(this.beforeTool),
       after_tool: Boolean(this.afterTool),
       log_requests: this.logRequests,
     });
@@ -307,6 +312,54 @@ export class AgentSession {
           parseError = String(err?.message ?? err);
         }
 
+        // ---- 执行层：beforeTool 决定「能不能执行」（与 afterTool 的信息层正交） ----
+        let blocked = false;
+        let blockedReason = null;
+        let rewritten = false;
+        let rewriteReason = null;
+        let effectiveArgs = args;
+
+        if (this.beforeTool && !parseError) {
+          try {
+            const decision = await this.beforeTool({
+              tool: name,
+              args: clone(args),
+              callId,
+              round,
+            });
+            const action = decision?.action ?? 'allow';
+            if (action === 'veto') {
+              blocked = true;
+              blockedReason = decision.reason ?? null;
+            } else if (action === 'rewrite') {
+              if (!decision.args || typeof decision.args !== 'object' || Array.isArray(decision.args)) {
+                throw new Error('beforeTool 返回 rewrite，但 args 不是对象');
+              }
+              effectiveArgs = clone(decision.args);
+              rewritten = true;
+              rewriteReason = decision.reason ?? null;
+            } else if (action !== 'allow') {
+              // 未知 action 不静默通过，避免策略写错却看起来生效
+              throw new Error(`beforeTool 返回未知 action：${String(action)}`);
+            }
+          } catch (err) {
+            const message = String(err?.message ?? err);
+            this.trace.event('intervention_error', {
+              round,
+              tool: name,
+              tool_call_id: callId,
+              phase: 'before',
+              message,
+            });
+            this.messages.length = roundMark;
+            return snapshotRun(
+              'intervention_error',
+              round,
+              `[harness] beforeTool 抛错，实验已终止（工具 ${name} / round ${round}）：${message}`,
+            ).answer;
+          }
+        }
+
         let result;
         if (parseError) {
           result = {
@@ -318,18 +371,53 @@ export class AgentSession {
             elapsedMs: 0,
             kind: 'parse',
           };
+        } else if (blocked) {
+          // 策略拦截：registry.call 根本不会被调用，也就没有副作用
+          result = {
+            content: JSON.stringify({
+              error: 'BLOCKED_BY_POLICY',
+              tool: name,
+              reason: blockedReason ?? 'no reason given',
+            }),
+            ok: false,
+            // 策略决定不是调用异常：callOk 保持 true，免得污染 callFailed 计数
+            callOk: true,
+            inducedFault: false,
+            blocked: true,
+            outcome: 'blocked_by_policy',
+            elapsedMs: 0,
+            kind: 'policy',
+          };
+          this.trace.event('tool_blocked', {
+            round,
+            tool: name,
+            tool_call_id: callId,
+            args,
+            reason: blockedReason,
+          });
         } else {
-          result = await this.registry.call(name, args, { round });
+          if (rewritten) {
+            this.trace.event('tool_rewritten', {
+              round,
+              tool: name,
+              tool_call_id: callId,
+              original_args: args,
+              args: effectiveArgs,
+              reason: rewriteReason,
+            });
+          }
+          result = await this.registry.call(name, effectiveArgs, { round });
         }
 
-        // 干预点：只有真正执行过的工具才有原始返回可干预
+        // ---- 信息层：afterTool 只改「模型看到的」，改不了已发生的副作用 ----
         let fedContent = result.content;
         let intervened = false;
-        if (this.afterTool && !parseError) {
+        if (this.afterTool && !parseError && !blocked) {
           try {
             const patched = await this.afterTool({
               tool: name,
-              args: clone(args),
+              args: clone(effectiveArgs), // 有效入参（可能被 rewrite 过）
+              originalArgs: clone(args), // 模型原始的入参
               callId,
               round,
               raw: result.content,
@@ -341,7 +429,7 @@ export class AgentSession {
             }
           } catch (err) {
             const message = String(err?.message ?? err);
-            this.trace.event('intervention_error', { round, tool: name, tool_call_id: callId, message });
+            this.trace.event('intervention_error', { round, tool: name, tool_call_id: callId, phase: 'after', message });
             // 回滚本轮 assistant 消息，避免留下配不上 tool 结果的 tool_calls
             this.messages.length = roundMark;
             return snapshotRun(
@@ -359,8 +447,10 @@ export class AgentSession {
           outcome: result.outcome ?? null,
           callOk: result.callOk ?? null,
           inducedFault: result.inducedFault ?? false,
+          blocked: Boolean(result.blocked),
           elapsedMs: result.elapsedMs,
-          args,
+          args: effectiveArgs,
+          originalArgs: rewritten ? args : null,
           content: fedContent,
           rawContent: result.content,
           intervened,
@@ -372,12 +462,14 @@ export class AgentSession {
           round,
           tool: name,
           tool_call_id: callId,
-          args,
+          args: effectiveArgs,
+          original_args: rewritten ? args : null,
           parse_error: parseError,
           ok: result.ok,
-          // 四个正交维度：调用是否成功 / 是否注入故障 / 环境是否改变（不可知）
+          // 四个正交维度：调用是否成功 / 是否注入故障 / 是否被策略拦下 / 环境是否改变（不可知）
           call_ok: result.callOk ?? null,
           induced_fault: Boolean(result.inducedFault),
+          blocked: Boolean(result.blocked),
           outcome: result.outcome ?? null,
           environment: null,
           kind: result.kind ?? null,
@@ -388,7 +480,7 @@ export class AgentSession {
         });
 
         this.trace.log(
-          `  -> ${name}${result.ok ? '' : ' [opaque/error]'}${intervened ? ' [intervened]' : ''} ${result.elapsedMs}ms: ${preview(fedContent, 150)}`,
+          `  -> ${name}${blocked ? ' [blocked]' : ''}${rewritten ? ' [rewritten]' : ''}${result.ok ? '' : ' [opaque/error]'}${intervened ? ' [intervened]' : ''} ${result.elapsedMs}ms: ${preview(fedContent, 150)}`,
         );
       }
     }

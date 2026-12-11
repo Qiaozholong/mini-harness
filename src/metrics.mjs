@@ -64,12 +64,14 @@ export class Metrics {
     ok,
     elapsedMs,
     args = null,
+    originalArgs = null,
     content = null,
     rawContent = null,
     intervened = false,
     outcome = null,
     callOk = null,
     inducedFault = false,
+    blocked = false,
   }) {
     const entry = this.tools.get(tool) ?? {
       tool,
@@ -78,6 +80,7 @@ export class Metrics {
       fail: 0,
       callFailed: 0,
       inducedFaults: 0,
+      blocked: 0,
       outcomes: {},
       totalMs: 0,
       minMs: Number.POSITIVE_INFINITY,
@@ -88,6 +91,7 @@ export class Metrics {
     else entry.fail += 1;
     if (callOk === false) entry.callFailed += 1;
     if (inducedFault) entry.inducedFaults += 1;
+    if (blocked) entry.blocked += 1;
     if (outcome) entry.outcomes[outcome] = (entry.outcomes[outcome] ?? 0) + 1;
     entry.totalMs += Number(elapsedMs) || 0;
     entry.minMs = Math.min(entry.minMs, Number(elapsedMs) || 0);
@@ -101,9 +105,12 @@ export class Metrics {
       outcome,
       callOk,
       inducedFault: Boolean(inducedFault),
+      blocked: Boolean(blocked),
       environment: null,
       elapsedMs: Number(elapsedMs) || 0,
       args,
+      // 被 beforeTool 改写时保留模型原始入参
+      originalArgs: originalArgs ?? null,
       // content = 实际回灌给模型的内容；rawContent = 工具原始返回（干预前）
       content,
       rawContent: rawContent === null || rawContent === undefined ? content : rawContent,
@@ -120,6 +127,7 @@ export class Metrics {
         fail: entry.fail,
         callFailed: entry.callFailed,
         inducedFaults: entry.inducedFaults,
+        blocked: entry.blocked,
         outcomes: { ...entry.outcomes },
         avgMs: entry.calls ? Math.round(entry.totalMs / entry.calls) : 0,
         minMs: Number.isFinite(entry.minMs) ? entry.minMs : 0,
@@ -187,6 +195,7 @@ export function diffCounts(before, after) {
       fail: entry.fail - (prev?.fail ?? 0),
       callFailed: entry.callFailed - (prev?.callFailed ?? 0),
       inducedFaults: entry.inducedFaults - (prev?.inducedFaults ?? 0),
+      blocked: entry.blocked - (prev?.blocked ?? 0),
       outcomes,
       avgMs: Math.round(totalMs / calls),
       totalMs,

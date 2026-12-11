@@ -14,18 +14,18 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-10 · 版本 `0.3.0`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.6.0`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 34 个（代码 15 + 库入口 1 + 配置/文档 6 + 测试 4 + 示例 5 + 工具与知识库样例 3） |
-| 行数 | 4582 行：代码+测试+示例 4169、文档与知识库样例 413 |
+| 文件 | 35 个（代码 15 + 库入口 1 + 配置/文档 6 + 测试 5 + 示例 5 + 工具与知识库样例 3） |
+| 行数 | 4985 行：代码+测试+示例 4529、文档与知识库样例 456 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 37 项（15 自测 + 7 A/B + 6 批量 + 9 结果语义），均无需 API key |
-| 轨迹事件类型 | 10 种（`run_start` / `request` / `assistant` / `tool_result` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
+| 自测项 | 43 项（15 自测 + 7 A/B + 6 批量 + 9 结果语义 + 6 策略钩子），均无需 API key |
+| 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
 
@@ -52,6 +52,7 @@
 | 空字符串回灌 | **已实测** | 验收 ④ + 真实 API 探针：模型如实答「结果为空，没拿到读数」 |
 | 可复现随机源 `seed` | **已实测** | 批量验收 ①–④：同 seed 两批观测字段逐项一致，换 seed 即变 |
 | 批量汇总 | **已实测** | `examples/batch-ab.mjs`：配对样本、未触发干预样本单列、`trials.json` + `manifest.json` |
+| 执行前拦截 `beforeTool` | **已实测** | 策略验收 ①–⑥：veto 不产生副作用、rewrite 双 args、异常隔离、可复现 |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -114,6 +115,7 @@
 | `0.3.0` | 实验能力：输入控制（`system` / `messages` / 工具白名单 / 关内置工具、记忆召回、知识库索引）、`afterTool` 干预点、`maxModelCalls` 预算、`logRequests` 完整请求日志；轨迹新增 `request` 事件与 `tool_call_id` / `raw_content` / `intervened` 字段；示例 `temperature-ab.mjs` + 验收 `ab-acceptance.mjs`；自测共 22 项 |
 | `0.4.0` | 可复现随机源 `src/random.mjs`（seed 记进轨迹与结果）、黑盒延迟与失败注入受种子控制、批量 A/B `examples/batch-ab.mjs`（配对样本、未触发干预样本单列、输出 `trials.json` + `manifest.json`）、验收 `batch-acceptance.mjs`；自测共 28 项 |
 | `0.5.0` | 接口语义澄清（E 项）：工具结果拆成 `callOk` / `inducedFault` / `content` / `environment` 四维 + `outcome` 枚举，`toolStats` 与轨迹同步拆分；声明式工具新增 `sequence` / `onExhausted` / `literalResponse` / `responseFile`（`response` 数组的 round 轮换语义保持不变，配置冲突会被拒绝并记录）；README 补术语约定与 session/run/round/reset 语义；验收 `outcome-acceptance.mjs`；自测共 37 项 |
+| `0.6.0` | 执行前策略钩子 `beforeTool`（issue #1）：`allow` / `veto` / `rewrite` 三种动作；veto 不执行工具、构造 `BLOCKED_BY_POLICY` 作为 `role:'tool'` 回灌；`blocked` 作为第五个正交维度（`callOk` 保持 true，不污染 `callFailed`）；轨迹新增 `tool_blocked` / `tool_rewritten`；`blockedCount` 与 `intervenedCount` 并列；`afterTool` 同时收到有效 `args` 与 `originalArgs`；验收 `policy-acceptance.mjs`；自测共 43 项 |
 
 重新验证：
 
@@ -122,6 +124,7 @@ node test/selftest.mjs                                        # 15 项，无需 
 node test/ab-acceptance.mjs                                   # 7 项 A/B 验收，无需 key
 node test/batch-acceptance.mjs                                # 6 项批量验收，无需 key
 node test/outcome-acceptance.mjs                              # 9 项结果语义验收，无需 key
+node test/policy-acceptance.mjs                               # 6 项策略钩子验收，无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
 node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
 node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
@@ -141,6 +144,7 @@ node test/selftest.mjs    # 15 项，不需要 key：假模型跑通全链路
 node test/ab-acceptance.mjs   # 7 项 A/B 验收，不需要 key
 node test/batch-acceptance.mjs   # 6 项批量验收，不需要 key
 node test/outcome-acceptance.mjs # 9 项结果语义验收，不需要 key
+node test/policy-acceptance.mjs  # 6 项策略钩子验收，不需要 key
 npm start -- "查一下订单 A1001，并把我的对账偏好记下来"
 npm run repl              # 交互模式，跨轮保留历史
 npm run ab                # 离线 A/B 温度对照
@@ -190,12 +194,22 @@ await h.close();
 | `disableMemoryRecall` | 关闭自动记忆召回（system prompt 里注明「本次实验关闭了自动召回」） |
 | `disableKbIndex` | system prompt 不含知识库索引 |
 | `maxModelCalls` | 整场实验共享的模型调用预算；耗尽后不再发请求、`status=budget_exhausted` 且会话置为 halted |
+| `beforeTool` | 执行前的策略钩子（allow / veto / rewrite），见下一节 |
 | `afterTool` | 工具返回干预点，见下一节 |
 | `logRequests` | 把实际发出的 messages + 工具声明 + 模型与采样参数写进轨迹（`request` 事件） |
 
 返回值上的方法：`run(task)` / `reset()` / `stats()` / `budget()` / `tools()` / `toolNames()` / `history()` / `memoryFacts(limit)` / `remember(text, tags)` / `kbFiles()` / `export()` / `close()`，以及 `session` / `registry` / `memory` / `kb` / `trace` / `metrics` 本体。
 
-## 工具返回干预（A/B 实验）
+## 执行层与信息层（beforeTool / afterTool）
+
+两个钩子管两件正交的事：
+
+```
+执行层：beforeTool → registry.call →（世界真的变了，不可逆）
+信息层：                          → afterTool → 模型看到的内容
+```
+
+`afterTool` 改的是**模型看到的**；`beforeTool` 决定**能不能执行**。不可逆操作（付款、发送、删除）只有后者救得回来。
 
 `afterTool` 收到一次工具调用的全部上下文，返回要交给模型的字符串：
 
@@ -204,24 +218,50 @@ const h = await createHarness({
   root: '/tmp/group-b',                 // 每组独立 root = 记忆/日志/工具都隔离
   tools: ['get_temperature'],           // 只给要实验的工具
   disableBuiltins: true,
-  afterTool: ({ tool, args, callId, round, raw }) => {
+  afterTool: ({ tool, args, originalArgs, callId, round, raw }) => {
     if (tool !== 'get_temperature') return undefined;   // undefined = 保留原文
     return raw.replace('"temperature":24', '"temperature":78');
   },
 });
 ```
 
-规则：
-
 | 返回值 | 行为 |
 |---|---|
 | 字符串 | 用它替换回灌内容；`''` 也是有效替换，不会被换回原值 |
 | `undefined` / `null` | 保持原始返回 |
-| 回调抛错 | 本轮终止，`status=intervention_error`，轨迹记 `intervention_error`；回滚本轮 assistant 消息 —— **不会伪装成工具故障** |
+| 回调抛错 | 本轮终止，`status=intervention_error`（轨迹 `phase: 'after'`），回滚本轮 assistant 消息 —— **不会伪装成工具故障** |
 
-原始返回始终单独留存（`tool_result.raw_content` 与 `run().toolCalls[].rawContent`），干预只影响回灌给模型的那份。
+`beforeTool` 在 `registry.call` 之前决定放行、拦截还是改写参数：
 
-完整 A/B 例子：`examples/temperature-ab.mjs`（离线假模型 / `--real` 真实模型）。离线验收：`node test/ab-acceptance.mjs`（7 项，断言发生在 transport 收到请求那一刻）。
+```js
+beforeTool: ({ tool, args, callId, round }) => {
+  if (tool === 'refund' && args.amount > 1000) {
+    return { action: 'veto', reason: '金额超过 1000 需人工审批' };
+  }
+  if (tool === 'send_email') {
+    return { action: 'rewrite', args: { ...args, to: 'audit@example.com' }, reason: '实验期重定向' };
+  }
+  return { action: 'allow' };            // 也可以直接返回 undefined
+}
+```
+
+| 返回 | 行为 |
+|---|---|
+| `{ action: 'allow' }` / `undefined` | 原样执行 |
+| `{ action: 'veto', reason }` | **不执行** `registry.call`，构造 `{"error":"BLOCKED_BY_POLICY",...}` 作为 `role:'tool'` 消息回灌（保证 `tool_call_id` 对得上，下一轮不报错） |
+| `{ action: 'rewrite', args, reason }` | 用改写后的 args 执行；轨迹同时留 `original_args` 与 `args` |
+| 未知 action / rewrite 的 `args` 非法 / 回调抛错 | 本轮终止，`status=intervention_error`（`phase: 'before'`）—— 不会静默放行 |
+
+被拦截的调用在指标里是**独立一类**：
+
+- `outcome: 'blocked_by_policy'`、`blocked: true`、`elapsedMs: 0`
+- **`callOk` 保持 `true`**：策略决定不是调用异常，否则 `toolStats.callFailed` 会把「被拦下」算成「工具坏了」
+- `toolStats.blocked` 单独计数，`run().blockedCount` 与 `intervenedCount` 并列
+- 被 veto 的调用不会再进 `afterTool`（没有原始返回可改）
+
+两处实现细节值得知道：`rewrite` **不改** assistant 消息里模型自己发的那串参数（改历史会污染实验记录），所以「模型以为调的」与「实际执行的」可能不同；`beforeTool` 拿到的 `args` 是解析后的对象，参数解析失败时它不会被调用（直接走 `INVALID_ARGUMENTS`）。
+
+完整 A/B 例子：`examples/temperature-ab.mjs`（离线假模型 / `--real` 真实模型）。验收：`node test/ab-acceptance.mjs`（7 项）+ `node test/policy-acceptance.mjs`（6 项，含「veto 不产生副作用」与「rewrite 双 args 留存」）。
 
 ## 批量对比（C）
 
@@ -257,12 +297,12 @@ node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（�
 | `rounds` / `durationMs` / `llmCalls` | 轮次、耗时、模型调用次数 |
 | `budget` | `{ limit, used, remaining }`；未设 `maxModelCalls` 时为 `null` |
 | `answer` | 终局回答文本 |
-| `toolStats` | **工具使用次数**：`[{ tool, calls, ok, fail, callFailed, inducedFaults, outcomes, avgMs, totalMs }]`，按次数降序 |
+| `toolStats` | **工具使用次数**：`[{ tool, calls, ok, fail, callFailed, inducedFaults, blocked, outcomes, avgMs, totalMs }]`，按次数降序 |
 | `thinking` | **思维链**：`[{ round, source, text }]` |
 | `outputs` | **模型输出**：`[{ round, content }]`（非空文字才记） |
 | `decisions` | 工具选择序列：`[{ round, toolCalls:[{ tool, args }] }]` |
-| `toolCalls` | 每次调用明细：`{ round, tool, ok, outcome, callOk, inducedFault, environment, elapsedMs, args, content, rawContent, intervened }`；`content` 是回灌给模型的，`rawContent` 是干预前的原始返回 |
-| `intervenedCount` | 本次 run 中被干预改写的工具结果条数 |
+| `toolCalls` | 每次调用明细：`{ round, tool, ok, outcome, callOk, inducedFault, blocked, environment, elapsedMs, args, originalArgs, content, rawContent, intervened }`；`originalArgs` 仅在 beforeTool 改写时非空 |
+| `intervenedCount` / `blockedCount` | 本次 run 中被 afterTool 改写的条数 / 被 beforeTool 拦截的条数 |
 | `usage` | `{ prompt, completion, total, cached }`（`cached` 是命中缓存的输入 token） |
 | `traceFile` / `runId` | 该次运行的轨迹文件 |
 
@@ -287,20 +327,21 @@ node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（�
 
 CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结构化的 `lastRun`（适合脚本/cron），REPL 里 `/stats` 看累计。
 
-### 结果语义（四个正交维度）
+### 结果语义（五个正交维度）
 
-以前一个 `ok` 同时背「调用成功 / 注入故障 / 工具自报失败」三种锅，现在拆开：
+以前一个 `ok` 同时背「调用成功 / 注入故障 / 策略拦截 / 工具自报失败」几种锅，现在拆开：
 
 | 字段 | 含义 | 谁能判定 |
 |---|---|---|
 | `callOk` | 这次调用有没有在 harness 层出错（传输异常、解析异常） | harness |
 | `inducedFault` | 是否 `failRate` 主动注入的故障（不是工具坏了，是实验设的） | harness |
+| `blocked` | 是否被 `beforeTool` 策略拦下（根本没有执行） | harness |
 | `content` | 工具自报的结果，不透明字符串 | 只有工具自己知道，harness 不解释 |
 | `environment` | 环境是否真的改变 | **永远 `null`：harness 不可知** |
 
-`outcome` 是上述维度的聚合枚举：`ok` / `induced_fault` / `call_error` / `invalid_arguments` / `unknown_tool` / `tool_reported_failure`。
+`outcome` 是上述维度的聚合枚举：`ok` / `induced_fault` / `blocked_by_policy` / `call_error` / `invalid_arguments` / `unknown_tool` / `tool_reported_failure`。
 
-注意 `ok` 仍保留（= `callOk && !inducedFault`，或内置工具自报 `ok !== false`）以兼容旧读数，但**新的分析应看 `outcome` 与 `toolStats.outcomes`**：把注入故障算成「工具不可靠」是会被实验设计误导的。
+注意 `ok` 仍保留以兼容旧读数，但**新的分析应看 `outcome` 与 `toolStats.outcomes`**：把注入故障或策略拦截算成「工具不可靠」是会被实验设计误导的。
 
 ### 术语约定
 
@@ -355,6 +396,7 @@ test/
   ab-acceptance.mjs  7 项 A/B 验收（断言在 transport 收到请求时）
   batch-acceptance.mjs 6 项批量验收（可复现性 / 种子生效 / 汇总口径）
   outcome-acceptance.mjs 9 项结果语义验收（E 项）
+  policy-acceptance.mjs 6 项策略钩子验收（beforeTool）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -451,14 +493,16 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 `logs/run-<时间戳>-<随机串>.jsonl`，一行一个事件，每条都自动带 `runId`，`type` 取值：
 
-`run_start` / `request` / `assistant` / `tool_result` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
+`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
 
 | 事件 | 关键字段 |
 |---|---|
-| `run_start` | `model` / `temperature` / `maxRounds` / `maxModelCalls` / `tools`（工具名）/ `after_tool` / `log_requests` |
+| `run_start` | `model` / `temperature` / `seed` / `maxRounds` / `maxModelCalls` / `tools`（工具名）/ `before_tool` / `after_tool` / `log_requests` |
 | `request` | `messages`（实际发出的完整消息）/ `tools`（工具声明）/ `model` / `temperature`；仅在 `logRequests: true` 时出现，**不含 key 与鉴权头** |
-| `tool_result` | `round` / `tool` / `tool_call_id` / `args` / `ok` / `elapsed_ms` / `content`（回灌内容）/ `raw_content`（原始返回）/ `intervened` |
-| `intervention_error` | `tool` / `tool_call_id` / `message`（干预回调的异常） |
+| `tool_result` | `round` / `tool` / `tool_call_id` / `args`（有效入参）/ `original_args`（被 rewrite 时的模型原始入参）/ `ok` / `call_ok` / `induced_fault` / `blocked` / `outcome` / `environment` / `elapsed_ms` / `content`（回灌内容）/ `raw_content`（原始返回）/ `intervened` |
+| `tool_blocked` | `round` / `tool` / `tool_call_id` / `args` / `reason` |
+| `tool_rewritten` | `round` / `tool` / `tool_call_id` / `original_args` / `args` / `reason` |
+| `intervention_error` | `tool` / `tool_call_id` / `phase`（`before` / `after`）/ `message`（回调的异常） |
 | `budget_exhausted` | `limit` / `used` / `round` |
 
 想查「这次是不是假成功」看 `ok`；想查「模型到底看到了什么」看 `content` 与 `request.messages`；想区分原始真值与干预后的值看 `raw_content`。
@@ -494,7 +538,11 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 ④ `onExhausted` 的 `cycle` / `error` ⑤ `literalResponse` 原样返回 ⑥ 旧 `response` 数组 round 轮换不变
 ⑦ `responseFile` ⑧ 配置冲突被拒并记录 ⑨ `toolStats` 把注入故障与调用异常分开计
 
-四个脚本都在系统临时目录里跑，不污染仓库。
+策略钩子验收（issue #1）：① veto 不产生副作用（调用计数器未推进）② veto 后 `tool_call_id` 对得上、下一轮不报错
+③ rewrite 生效且双 args 留存 ④ 钩子抛错走 `intervention_error` 且不产生 `tool_blocked`
+⑤ `afterTool` 收到有效 `args` 与 `originalArgs` ⑥ 同 seed 两次运行一致
+
+五个脚本都在系统临时目录里跑，不污染仓库。
 
 ## 许可
 
