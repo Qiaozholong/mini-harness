@@ -61,6 +61,7 @@ export class AgentSession {
     memoryMode = 'auto',
     memoryInjection = 'system',
     observers = {},
+    systemAppend = null,
   }) {
     this.cfg = cfg;
     this.llm = llm;
@@ -92,6 +93,9 @@ export class AgentSession {
     // 只读观察者（拿到的是深拷贝，抛错也不会中断实验）
     this.observers = observers && typeof observers === 'object' ? observers : {};
 
+    // system 追加段：整体替换会丢掉默认提示，这里给一个只追加的入口（issue #2）
+    this.systemAppend = systemAppend === undefined || systemAppend === null ? null : String(systemAppend);
+
     // 整场实验共享的模型调用预算
     const limit = Number(maxModelCalls);
     this.maxModelCalls = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : null;
@@ -117,20 +121,24 @@ export class AgentSession {
 
   #systemPrompt(userInput) {
     const explicit = this.#explicitSystem();
-    if (explicit !== null) return explicit;
-
     const injectIntoSystem = this.autoRecall && this.memoryInjection === 'system';
 
-    return buildSystemPrompt({
-      cfg: this.cfg,
-      tools: this.registry.names(),
-      recall: injectIntoSystem && userInput ? this.memory.search(userInput, this.cfg.memoryTopK) : [],
-      kbSummary: this.kbIndexEnabled ? this.kb.indexSummary() : '',
-      memoryTools: this.registry.has('memory_write'),
-      kbTools: this.registry.has('kb_search'),
-      toolCreate: this.registry.has('tool_create'),
-      autoRecall: this.autoRecall,
-    });
+    const base =
+      explicit !== null
+        ? explicit
+        : buildSystemPrompt({
+            cfg: this.cfg,
+            tools: this.registry.names(),
+            recall: injectIntoSystem && userInput ? this.memory.search(userInput, this.cfg.memoryTopK) : [],
+            kbSummary: this.kbIndexEnabled ? this.kb.indexSummary() : '',
+            memoryTools: this.registry.has('memory_write'),
+            kbTools: this.registry.has('kb_search'),
+            toolCreate: this.registry.has('tool_create'),
+            autoRecall: this.autoRecall,
+          });
+
+    if (!this.systemAppend) return base;
+    return base ? `${base}\n\n${this.systemAppend}` : this.systemAppend;
   }
 
   /**

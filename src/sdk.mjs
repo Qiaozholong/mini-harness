@@ -54,6 +54,8 @@ export async function createHarness(options = {}) {
   const maxModelCalls = pick('maxModelCalls', restoreCfg.maxModelCalls, undefined);
   const tools = pick('tools', restoreCfg.whitelist, null);
   const system = pick('system', restoreCfg.systemText, undefined);
+  // system 追加段：避免整体替换丢失默认提示（issue #2）
+  const systemAppend = pick('systemAppend', restoreCfg.systemAppend, null);
   const seed = pick('seed', restoreCfg.seed, undefined);
   const messages = options.messages;
   const disableBuiltins =
@@ -152,6 +154,7 @@ export async function createHarness(options = {}) {
     memoryMode,
     memoryInjection,
     observers: observe,
+    systemAppend,
   });
 
   // ---- 从快照恢复 ----
