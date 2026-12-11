@@ -31,10 +31,17 @@
 
 **重复代码证据**（当时暂缓 F 的判据）：Perennial 自己实现了时钟推进、动作日志、断点重放、审计四类能力，其中三类（时钟 / 动作日志 / 重放）mini-harness 已有 —— 应复用而非各写一份。
 
-**适配器**：`examples/perennial-adapter.mjs`（待做）。契约已明确：
+**适配器**：`examples/perennial-adapter.mjs`（**已完成，2026-12-11 实跑**）。契约与实证：
 - 五工具 `observe` / `history` / `control` / `read_note` / `append_note`，用 `ctx.state` 持有同一个 session 实例（**不再需要独立进程**，这是 #3 的红利）
 - 宿主循环 `while (!s.done()) { wake → h.run(renderWakeup) → finish → compact(handover) }`
 - 会话恢复用 `world.dump()` + `snapshot()`，不再手写「已封存条数 + 动作列表重放」
+
+实跑结论（`node examples/perennial-adapter.mjs --periods 3`，离线假模型）：
+
+- 五工具全部接上，`observe` 返回真实读数（D1 slot0 / 19.5 ℃ / 基质 54%），`control` 写进 Perennial 审计（3 条动作），`append_note` 落盘 3 条
+- 宿主循环 `wake → h.run → finish` 可用；`finish()` 推进到归档点时能拿到 152 字交接摘要（快进 141 个时段验证）
+- **踩到的坑**：工具模块共享单例时，宿主若用 `?t=` 之类 cache-busting 去 import 同一个 helper，会拿到另一个模块实例，工具侧再懒创建一个 session 就会撞「目录非空」。必须用与工具模块相同的解析结果。
+- 仍缺的四项未变：`compact`、`audit` 通道、跨实例预算、`at`/`every`
 
 ## 三、明确暂缓（原 F 清单）
 
