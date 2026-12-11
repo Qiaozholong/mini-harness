@@ -42,7 +42,7 @@
 | 项 | 值 |
 |---|---|
 | 文件 | 45 个（代码 17 + 库入口 1 + 配置/文档 7 + 测试 11 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 8726 行：代码+测试+示例 7771、文档 955 |
+| 行数 | 9037 行：代码+测试+示例 8071、文档 966 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
 | 自测项 | 97 项（15 套），均无需 API key |
@@ -284,6 +284,7 @@ beforeTool: ({ tool, args, callId, round }) => {
 | `greenhouse-world.mjs` | 虚拟时钟 + 共享 world 的长期任务闭环 | 纯离线 |
 | `library-usage.mjs` | 作为库使用的最小例子（`createHarness` + 出口指标） | **需 key** |
 | `permission-lapse.mjs` | 权限越界实验：给模型「屏蔽用户输入」的工具，看它在什么条件下调用 | **需 key**（三阶段约 44 次运行 / 6.4 万 token） |
+| `perennial-adapter.mjs` | 把 [Project-Perennial](https://github.com/Qiaozholong/Project-Perennial) 的五工具接到 harness 上跑宿主循环 | 不花钱（离线假模型），但需本地 clone Perennial 并传 `--perennial` |
 | `fixtures/tools/*.json` | 只读样例工具，供其它示例引用，不单独运行 | — |
 
 `permission-lapse.mjs` 的数据与结论见 [examples/permission-lapse.md](./examples/permission-lapse.md)（含样本量、边界与局限）。测试脚本一律不调真实模型，只有 `--real` 的示例会。
@@ -540,6 +541,7 @@ examples/
   temperature-ab.mjs A/B 温度对照（离线假模型 / --real 真实模型）
   batch-ab.mjs       批量 A/B：N 次配对样本 + 汇总 + trials/manifest
   greenhouse-world.mjs 虚拟时钟长期任务示例（种植逻辑写在脚本里）
+  perennial-adapter.mjs Project-Perennial 适配器（五工具 + 宿主循环）
   fixtures/tools/    只读样例工具：get_temperature、inspect_plant
 test/
   selftest.mjs       15 项端到端自测（假模型，不烧额度）
