@@ -4,3 +4,7 @@ logs/
 memory/
 workspace/
 node_modules/
+# 一次性的本地脚本与产物，永不入库
+.tmp*
+tmp/
+audit/
