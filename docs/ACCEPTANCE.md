@@ -18,9 +18,10 @@
 | `tool-create-reload.mjs` | 5 | 否 | `tool_create` 落盘 / 新 harness 重新加载 / **子进程真重启**后仍可调用 / 重复注册 `NAME_TAKEN` / 重启后白名单精确生效 |
 | `tool-context-acceptance.mjs` | 5 | 否 | `ctx.state` 同实例累积 / 跨实例隔离（对照 `globalThis`）/ `__outcome` 提取且剥离 / 白名单报错带原因 / `silent:false` 打印加载失败 |
 | `system-append-acceptance.mjs` | 4 | 否 | append 追加在默认提示后 / 显式 system 与 append 拼接 / 不传时行为不变 / append 进快照可恢复 |
+| `defer-acceptance.mjs` | 4 | 否 | defer+approve 真执行 / defer+reject 不执行且理由回灌 / 无 deferResolver 报错 / 解析器抛错走 `intervention_error` |
 | `meta-acceptance.mjs` | 3 | 否 | 测试文件不含真实模型调用 / 每个测试都注入假 transport / 本文档套件表与实际文件一致 |
 
-合计 **85 项**。跑全部：`npm test`。
+合计 **89 项**。跑全部：`npm test`。
 
 ## 惯例
 
