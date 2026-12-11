@@ -26,6 +26,36 @@ export class Metrics {
     this.lastFinishReason = null;
   }
 
+  /** 导出全部计数与明细（快照用，纯 JSON） */
+  dump() {
+    return {
+      llmCalls: this.llmCalls,
+      usage: { ...this.usage },
+      tools: [...this.tools.values()].map((entry) => ({ ...entry, outcomes: { ...entry.outcomes } })),
+      thinking: structuredClone(this.thinking),
+      outputs: structuredClone(this.outputs),
+      decisions: structuredClone(this.decisions),
+      toolCalls: structuredClone(this.toolCalls),
+      lastFinishReason: this.lastFinishReason,
+    };
+  }
+
+  /** 从快照恢复（覆盖式） */
+  load(state = {}) {
+    this.llmCalls = Number(state.llmCalls) || 0;
+    this.usage = { prompt: 0, completion: 0, total: 0, cached: 0, ...(state.usage ?? {}) };
+    this.tools = new Map(
+      (state.tools ?? []).map((entry) => [entry.tool, { ...entry, outcomes: { ...(entry.outcomes ?? {}) } }]),
+    );
+    this.thinking = [...(state.thinking ?? [])];
+    this.outputs = [...(state.outputs ?? [])];
+    this.decisions = [...(state.decisions ?? [])];
+    this.toolCalls = [...(state.toolCalls ?? [])];
+    this.lastFinishReason = state.lastFinishReason ?? null;
+    this.startedAt = Date.now();
+    return this;
+  }
+
   recordLlm({ round, usage, finishReason }) {
     this.llmCalls += 1;
     if (usage) {

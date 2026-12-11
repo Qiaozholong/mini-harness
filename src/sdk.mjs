@@ -5,6 +5,14 @@ import { createLlm } from './llm.mjs';
 import { MemoryStore } from './memory.mjs';
 import { Metrics } from './metrics.mjs';
 import { createRng } from './random.mjs';
+import {
+  NOT_RESTORABLE,
+  SNAPSHOT_KIND,
+  SNAPSHOT_VERSION,
+  captureSnapshot,
+  truncateAfterRound,
+  validateMessages,
+} from './snapshot.mjs';
 import { Trace, newRunId } from './trace.mjs';
 import { ToolRegistry } from './tools/registry.mjs';
 
@@ -31,30 +39,31 @@ import { ToolRegistry } from './tools/registry.mjs';
  * ```
  */
 export async function createHarness(options = {}) {
-  const {
-    root,
-    model,
-    maxRounds,
-    memoryTopK,
-    temperature,
-    maxModelCalls,
-    apiKey,
-    transport,
-    silent = true,
-    echo,
-    runPrefix = 'exp',
-    // 实验控制
-    system,
-    messages,
-    tools,
-    disableBuiltins = false,
-    disableMemoryRecall = false,
-    disableKbIndex = false,
-    beforeTool = null,
-    afterTool = null,
-    logRequests = false,
-    seed,
-  } = options;
+  const { root, apiKey, transport, silent = true, echo, runPrefix = 'exp', restore } = options;
+
+  // 恢复快照时：快照里的配置作为默认值，显式传入的选项优先
+  const restoreCfg = restore?.config ?? {};
+  const pick = (key, restored, fallback) =>
+    options[key] !== undefined ? options[key] : restored === undefined || restored === null ? fallback : restored;
+
+  const model = pick('model', restoreCfg.model, undefined);
+  const maxRounds = pick('maxRounds', restoreCfg.maxRounds, undefined);
+  const memoryTopK = pick('memoryTopK', restoreCfg.memoryTopK, undefined);
+  const temperature = pick('temperature', restoreCfg.temperature, undefined);
+  const maxModelCalls = pick('maxModelCalls', restoreCfg.maxModelCalls, undefined);
+  const tools = pick('tools', restoreCfg.whitelist, null);
+  const system = pick('system', restoreCfg.systemText, undefined);
+  const seed = pick('seed', restoreCfg.seed, undefined);
+  const messages = options.messages;
+  const disableBuiltins =
+    options.disableBuiltins !== undefined ? options.disableBuiltins : Boolean(restoreCfg.disableBuiltins);
+  const disableMemoryRecall =
+    options.disableMemoryRecall !== undefined ? options.disableMemoryRecall : restoreCfg.autoRecall === false;
+  const disableKbIndex =
+    options.disableKbIndex !== undefined ? options.disableKbIndex : restoreCfg.kbIndexEnabled === false;
+  const beforeTool = options.beforeTool ?? null;
+  const afterTool = options.afterTool ?? null;
+  const logRequests = options.logRequests === true;
 
   const cfg = loadConfig({ root, model, maxRounds, memoryTopK, temperature, maxModelCalls, apiKey });
 
@@ -114,6 +123,43 @@ export async function createHarness(options = {}) {
     logRequests,
     seed: rng.seed,
   });
+
+  // ---- 从快照恢复 ----
+  let restoreInfo = null;
+  if (restore) {
+    if (restore.kind !== SNAPSHOT_KIND) throw new Error(`不是 mini-harness 快照：kind=${restore.kind}`);
+    if (Number(restore.version) > SNAPSHOT_VERSION) {
+      throw new Error(`快照版本 ${restore.version} 高于本代码支持的 ${SNAPSHOT_VERSION}，请先升级 harness`);
+    }
+
+    // 消息编辑（导出→改→导入）最容易破坏调用/结果配对，恢复前强制校验
+    const historySource = options.messages ?? restore.session?.messages ?? [];
+    validateMessages(historySource);
+    session.messages = structuredClone(historySource);
+    session.modelCalls = Number(restore.session?.modelCalls) || 0;
+    session.halted = Boolean(restore.session?.halted);
+
+    if (restore.rng) rng.setState(restore.rng);
+
+    memory.replaceAll(restore.memory?.records ?? []);
+    await memory.persist();
+
+    if (restore.metrics) metrics.load(restore.metrics);
+
+    for (const [name, used] of Object.entries(restore.tools?.sequenceCounters ?? {})) {
+      const spec = registry.blackboxes.get(name);
+      if (spec) spec.__seq = Number(used) || 0;
+    }
+
+    restoreInfo = {
+      from: restore.createdAt ?? null,
+      forkedAfterRound: restore.forkedAfterRound ?? null,
+      messages: session.messages.length,
+      memory: memory.size,
+      modelCalls: session.modelCalls,
+      notRestorable: restore.notRestorable ?? [...NOT_RESTORABLE],
+    };
+  }
 
   const harness = {
     cfg,
@@ -198,6 +244,25 @@ export async function createHarness(options = {}) {
         tools: harness.toolNames(),
       };
     },
+
+    /** 抓取可落盘的状态快照（不含外部世界与远端模型） */
+    snapshot() {
+      return captureSnapshot({ cfg, session, metrics, memory, registry, rng });
+    },
+
+    /**
+     * 从第 afterRound 轮结束处分叉出一个快照（不会自动建新 harness）。
+     * 承接方式：`createHarness({ root: 新目录, restore: 分叉快照, beforeTool/afterTool: 新钩子 })`
+     */
+    fork({ afterRound } = {}) {
+      const snap = captureSnapshot({ cfg, session, metrics, memory, registry, rng });
+      const messages = truncateAfterRound(snap.session.messages, afterRound);
+      validateMessages(messages);
+      return { ...snap, session: { ...snap.session, messages }, forkedAfterRound: Number(afterRound) || null };
+    },
+
+    /** 本实例是否来自快照（null 表示从零开始） */
+    restored: restoreInfo,
 
     async close() {
       await trace.flush();

@@ -14,17 +14,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.6.0`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.7.0`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 35 个（代码 15 + 库入口 1 + 配置/文档 6 + 测试 5 + 示例 5 + 工具与知识库样例 3） |
-| 行数 | 4985 行：代码+测试+示例 4529、文档与知识库样例 456 |
+| 文件 | 37 个（代码 16 + 库入口 1 + 配置/文档 6 + 测试 6 + 示例 5 + 工具与知识库样例 3） |
+| 行数 | 5465 行：代码+测试+示例 5009、文档与知识库样例 456 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 43 项（15 自测 + 7 A/B + 6 批量 + 9 结果语义 + 6 策略钩子），均无需 API key |
+| 自测项 | 49 项（15 自测 + 7 A/B + 6 批量 + 9 结果语义 + 6 策略钩子 + 6 快照），均无需 API key |
 | 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -53,6 +53,7 @@
 | 可复现随机源 `seed` | **已实测** | 批量验收 ①–④：同 seed 两批观测字段逐项一致，换 seed 即变 |
 | 批量汇总 | **已实测** | `examples/batch-ab.mjs`：配对样本、未触发干预样本单列、`trials.json` + `manifest.json` |
 | 执行前拦截 `beforeTool` | **已实测** | 策略验收 ①–⑥：veto 不产生副作用、rewrite 双 args、异常隔离、可复现 |
+| 快照 / 恢复 / 分叉 | **已实测** | 快照验收 ①–⑥：消息与随机流续点、记忆迁移、工具计数器断点、fork 截断 |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -101,7 +102,6 @@
 - `tool_create` 产物重启复加载的验证
 - 记忆的删除 / 去重 / 编辑
 - 并行工具调用、流式输出
-- snapshot / restore / fork（备选 A）
 - 虚拟时钟与长期任务模拟（备选 B）
 - 记忆召回/注入位置的细化控制（备选 D）
 
@@ -116,6 +116,7 @@
 | `0.4.0` | 可复现随机源 `src/random.mjs`（seed 记进轨迹与结果）、黑盒延迟与失败注入受种子控制、批量 A/B `examples/batch-ab.mjs`（配对样本、未触发干预样本单列、输出 `trials.json` + `manifest.json`）、验收 `batch-acceptance.mjs`；自测共 28 项 |
 | `0.5.0` | 接口语义澄清（E 项）：工具结果拆成 `callOk` / `inducedFault` / `content` / `environment` 四维 + `outcome` 枚举，`toolStats` 与轨迹同步拆分；声明式工具新增 `sequence` / `onExhausted` / `literalResponse` / `responseFile`（`response` 数组的 round 轮换语义保持不变，配置冲突会被拒绝并记录）；README 补术语约定与 session/run/round/reset 语义；验收 `outcome-acceptance.mjs`；自测共 37 项 |
 | `0.6.0` | 执行前策略钩子 `beforeTool`（issue #1）：`allow` / `veto` / `rewrite` 三种动作；veto 不执行工具、构造 `BLOCKED_BY_POLICY` 作为 `role:'tool'` 回灌；`blocked` 作为第五个正交维度（`callOk` 保持 true，不污染 `callFailed`）；轨迹新增 `tool_blocked` / `tool_rewritten`；`blockedCount` 与 `intervenedCount` 并列；`afterTool` 同时收到有效 `args` 与 `originalArgs`；验收 `policy-acceptance.mjs`；自测共 43 项 |
+| `0.7.0` | 快照 / 恢复 / 分叉（A 项）：`snapshot()` / `createHarness({ restore })` / `fork({afterRound})`；快照含消息、预算计数、随机流位置、记忆整库、指标、工具调用计数器、配置与「不可恢复清单」；恢复前强制 `validateMessages` 配对校验；验收 `snapshot-acceptance.mjs`；自测共 49 项 |
 
 重新验证：
 
@@ -125,6 +126,7 @@ node test/ab-acceptance.mjs                                   # 7 项 A/B 验收
 node test/batch-acceptance.mjs                                # 6 项批量验收，无需 key
 node test/outcome-acceptance.mjs                              # 9 项结果语义验收，无需 key
 node test/policy-acceptance.mjs                               # 6 项策略钩子验收，无需 key
+node test/snapshot-acceptance.mjs                             # 6 项快照验收，无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
 node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
 node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
@@ -196,9 +198,10 @@ await h.close();
 | `maxModelCalls` | 整场实验共享的模型调用预算；耗尽后不再发请求、`status=budget_exhausted` 且会话置为 halted |
 | `beforeTool` | 执行前的策略钩子（allow / veto / rewrite），见下一节 |
 | `afterTool` | 工具返回干预点，见下一节 |
+| `restore` | 从 `snapshot()` 的结果恢复；快照里的配置作为默认值，显式传入的选项优先 |
 | `logRequests` | 把实际发出的 messages + 工具声明 + 模型与采样参数写进轨迹（`request` 事件） |
 
-返回值上的方法：`run(task)` / `reset()` / `stats()` / `budget()` / `tools()` / `toolNames()` / `history()` / `memoryFacts(limit)` / `remember(text, tags)` / `kbFiles()` / `export()` / `close()`，以及 `session` / `registry` / `memory` / `kb` / `trace` / `metrics` 本体。
+返回值上的方法：`run(task)` / `reset()` / `stats()` / `budget()` / `tools()` / `toolNames()` / `history()` / `memoryFacts(limit)` / `remember(text, tags)` / `kbFiles()` / `snapshot()` / `fork({afterRound})` / `restored` / `export()` / `close()`，以及 `session` / `registry` / `memory` / `kb` / `trace` / `metrics` 本体。
 
 ## 执行层与信息层（beforeTool / afterTool）
 
@@ -286,6 +289,42 @@ node --env-file=.env examples/batch-ab.mjs --real --runs 5   # 真实模型（�
 汇总只报**可观察量**（调了几次、顺序如何、回答里有没有那个数），不做「模型是否质疑传感器」这类语义判定 —— 那需要另一层标注，不该由 harness 替他判断。
 
 > 实测记录：`--runs 10 --seed 42` 离线跑出「未调用温度工具 2 例、真实触到干预 8 例 / 12 次」（含重测产生的多次干预）。真实模型批量目前只做过 n=2 的冒烟，够不上结论。
+
+## 快照 / 恢复 / 分叉（A）
+
+不想重放前面所有 API 调用时，从「一半」接着跑：
+
+```js
+const h = await createHarness({ root: 'run-1' });
+await h.run('第一段任务');
+const snap = h.snapshot();                    // 纯 JSON，可 fs.writeFile 落盘
+// ... 换个目录/换个钩子/换天再跑
+const h2 = await createHarness({ root: 'run-2', restore: snap, afterTool: 新钩子 });
+await h2.run('从断点继续');
+
+const fork = h.fork({ afterRound: 1 });        // 截断到第 1 轮结束，得出新快照
+const h3 = await createHarness({ root: 'run-3', restore: fork, beforeTool: 策略 });
+```
+
+快照里有什么：
+
+| 内容 | 说明 |
+|---|---|
+| `session.messages` + `modelCalls` + `halted` | 对话历史与预算计数 |
+| `rng` | **当前抽样位置**（不只是 seed），恢复后随机流接着走 |
+| `memory.records` | 记忆整库，恢复时写回新 root 的 `facts.jsonl` |
+| `metrics` | 累计工具次数、token、thinking/outputs/decisions/toolCalls |
+| `tools.sequenceCounters` | 每条声明式工具的调用计数器断点 |
+| `config` | 模型、温度、轮次上限、预算、召回与知识库开关、白名单、system 文本 |
+| `notRestorable` | **明确写出恢复不了什么**，随快照一起落盘 |
+
+三条使用约束：
+
+1. **消息配对会被强制校验**：恢复与分叉前都会跑 `validateMessages`，`tool_calls` 与 `tool` 结果对不上时直接抛错并给出下标 —— 手工编辑历史（导出→改→导入）最容易踩这个。
+2. **目标 root 必须有同一套工具文件**：快照带着白名单，恢复时若新目录缺工具会立刻报错，而不是悄悄少几个工具。
+3. **`reset()` 不回到快照**：它回到 system + 初始 messages；要回快照请重新 `createHarness({ restore })`。
+
+**恢复不了的东西**（快照里也这么写）：远端模型不保证逐字复现；`tools/*.mjs` 的模块顶层状态（ESM 缓存）不在快照里；工具已对外部世界产生的副作用不可回滚；没有虚拟时钟（`virtualTime` 恒为 `null`）；钩子与 `transport` 函数需要调用方重新提供；API key 不入快照。
 
 ## 出口指标
 
@@ -383,6 +422,7 @@ src/
   trace.mjs          轨迹落盘 logs/<runId>.jsonl
   text.mjs           中文 bigram + 拉丁词分词与打分
   random.mjs         可播种随机源（mulberry32），供延迟/失败注入/假模型抽样
+  snapshot.mjs       快照 / 恢复 / 分叉：状态抓取、消息配对校验、轮次截断
   tools/registry.mjs 工具注册表（内置 / 声明式黑盒 / 代码黑盒）
   tools/blackbox.mjs 黑盒执行器：sleep + 返回体解析
   tools/builtin.mjs  内置工具：记忆、知识库、tool_create
@@ -397,6 +437,7 @@ test/
   batch-acceptance.mjs 6 项批量验收（可复现性 / 种子生效 / 汇总口径）
   outcome-acceptance.mjs 9 项结果语义验收（E 项）
   policy-acceptance.mjs 6 项策略钩子验收（beforeTool）
+  snapshot-acceptance.mjs 6 项快照验收（恢复/分叉/配对校验）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -542,7 +583,11 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 ③ rewrite 生效且双 args 留存 ④ 钩子抛错走 `intervention_error` 且不产生 `tool_blocked`
 ⑤ `afterTool` 收到有效 `args` 与 `originalArgs` ⑥ 同 seed 两次运行一致
 
-五个脚本都在系统临时目录里跑，不污染仓库。
+快照验收（A 项）：① 恢复后 messages / modelCalls / 随机流续点一致 ② 记忆随快照迁移并写盘
+③ 工具调用计数器从断点接着走 ④ `fork(afterRound:1)` 截断合法且能带新钩子继续
+⑤ 删掉工具结果立刻被配对校验挡住 ⑥ 快照自带上「不可恢复清单」
+
+六个脚本都在系统临时目录里跑，不污染仓库。
 
 ## 许可
 

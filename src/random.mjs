@@ -25,6 +25,17 @@ export function createRng(seed) {
     seed: initial,
     next,
 
+    /** 导出内部状态（快照用）：只有 seed + 当前 state，能精确复现下一次抽样 */
+    getState() {
+      return { seed: initial, state };
+    },
+
+    /** 恢复内部状态（快照用） */
+    setState(saved) {
+      const restored = Number(saved?.state ?? saved?.seed);
+      state = Number.isFinite(restored) ? restored | 0 : initial;
+    },
+
     /** [min, max] 闭区间整数 */
     int(min, max) {
       const low = Math.ceil(Number(min) || 0);

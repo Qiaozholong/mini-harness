@@ -71,6 +71,23 @@ export class MemoryStore {
     return this.records.slice(-limit);
   }
 
+  /** 快照恢复用：整库替换（同时写盘，保证后续 add 追加到同一份文件） */
+  replaceAll(records = []) {
+    this.records = (Array.isArray(records) ? records : [])
+      .filter((record) => record && typeof record.text === 'string')
+      .map((record) => ({ ...record, tags: Array.isArray(record.tags) ? [...record.tags] : [] }));
+    this.seq = this.records.length;
+    return this.records;
+  }
+
+  /** 把当前内存里的记录整体写回 facts.jsonl */
+  async persist() {
+    await fs.mkdir(this.dir, { recursive: true });
+    const body = this.records.map((record) => JSON.stringify(record)).join('\n');
+    await fs.writeFile(this.file, body ? `${body}\n` : '', 'utf8');
+    return this.records.length;
+  }
+
   get size() {
     return this.records.length;
   }
