@@ -5,6 +5,17 @@
 export function createBuiltins(ctx) {
   const { registry, memory, kb, cfg, trace } = ctx;
 
+  // 只读观察者：与可改写的钩子分开；抛错只记 observer_error，不改变工具行为
+  const notify = (callCtx, kind, payload) => {
+    const handler = callCtx?.observers?.[kind];
+    if (typeof handler !== 'function') return;
+    try {
+      handler(structuredClone(payload));
+    } catch (err) {
+      trace?.event('observer_error', { kind, message: String(err?.message ?? err) });
+    }
+  };
+
   return [
     {
       name: 'memory_write',
@@ -21,7 +32,8 @@ export function createBuiltins(ctx) {
         },
         required: ['text'],
       },
-      handler: async ({ text, tags } = {}) => {
+      handler: async ({ text, tags } = {}, callCtx) => {
+        notify(callCtx, 'beforeMemoryWrite', { text, tags });
         const record = await memory.add({
           text,
           tags: Array.isArray(tags) ? tags : [],
@@ -43,11 +55,11 @@ export function createBuiltins(ctx) {
         },
         required: ['query'],
       },
-      handler: async ({ query, limit } = {}) => ({
-        ok: true,
-        query,
-        hits: memory.search(query, Number(limit) || cfg.memoryTopK),
-      }),
+      handler: async ({ query, limit } = {}, callCtx) => {
+        const hits = memory.search(query, Number(limit) || cfg.memoryTopK);
+        notify(callCtx, 'afterMemoryRecall', { query, hits });
+        return { ok: true, query, hits };
+      },
     },
     {
       name: 'memory_list',

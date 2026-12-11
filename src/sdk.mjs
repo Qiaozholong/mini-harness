@@ -15,6 +15,7 @@ import {
 } from './snapshot.mjs';
 import { Trace, newRunId } from './trace.mjs';
 import { ToolRegistry } from './tools/registry.mjs';
+import { createWorld } from './world.mjs';
 
 /**
  * 统一入口：一次调用装配整个 harness，返回可直接编程的对象。
@@ -65,6 +66,16 @@ export async function createHarness(options = {}) {
   const afterTool = options.afterTool ?? null;
   const logRequests = options.logRequests === true;
 
+  // ---- B：世界与虚拟时钟（每实例一份，工具通过 ctx.world 拿到同一个） ----
+  const world = options.world ?? createWorld({ label: runPrefix });
+
+  // ---- D：记忆模式、注入位置、只读观察者 ----
+  const memoryMode = ['auto', 'manual', 'off'].includes(options.memoryMode) ? options.memoryMode : 'auto';
+  const memoryInjection = ['system', 'user-prefix', 'none'].includes(options.memoryInjection)
+    ? options.memoryInjection
+    : 'system';
+  const observe = options.observe && typeof options.observe === 'object' ? options.observe : {};
+
   const cfg = loadConfig({ root, model, maxRounds, memoryTopK, temperature, maxModelCalls, apiKey });
 
   // 随机源：给了 seed 就可复现；没给则随机生成，但会记进轨迹与结果里
@@ -88,8 +99,10 @@ export async function createHarness(options = {}) {
     kb,
     trace,
     disableBuiltins,
+    disableMemoryTools: memoryMode === 'off',
     whitelist: Array.isArray(tools) ? tools : null,
     rng,
+    world,
   });
   await registry.load();
 
@@ -122,6 +135,10 @@ export async function createHarness(options = {}) {
     afterTool,
     logRequests,
     seed: rng.seed,
+    world,
+    memoryMode,
+    memoryInjection,
+    observers: observe,
   });
 
   // ---- 从快照恢复 ----
@@ -145,6 +162,7 @@ export async function createHarness(options = {}) {
     await memory.persist();
 
     if (restore.metrics) metrics.load(restore.metrics);
+    if (restore.virtualTime) world.restore(restore.virtualTime);
 
     for (const [name, used] of Object.entries(restore.tools?.sequenceCounters ?? {})) {
       const spec = registry.blackboxes.get(name);
@@ -172,6 +190,7 @@ export async function createHarness(options = {}) {
     session,
     rng,
     seed: rng.seed,
+    world,
 
     /** 跑一轮任务，返回结构化结果（含出口指标） */
     async run(task) {
@@ -247,7 +266,7 @@ export async function createHarness(options = {}) {
 
     /** 抓取可落盘的状态快照（不含外部世界与远端模型） */
     snapshot() {
-      return captureSnapshot({ cfg, session, metrics, memory, registry, rng });
+      return captureSnapshot({ cfg, session, metrics, memory, registry, rng, world });
     },
 
     /**
@@ -255,7 +274,7 @@ export async function createHarness(options = {}) {
      * 承接方式：`createHarness({ root: 新目录, restore: 分叉快照, beforeTool/afterTool: 新钩子 })`
      */
     fork({ afterRound } = {}) {
-      const snap = captureSnapshot({ cfg, session, metrics, memory, registry, rng });
+      const snap = captureSnapshot({ cfg, session, metrics, memory, registry, rng, world });
       const messages = truncateAfterRound(snap.session.messages, afterRound);
       validateMessages(messages);
       return { ...snap, session: { ...snap.session, messages }, forkedAfterRound: Number(afterRound) || null };

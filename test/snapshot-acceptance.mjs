@@ -234,7 +234,8 @@ try {
     for (const keyword of ['远端模型', 'ESM', '副作用', '虚拟时间', 'API key']) {
       assert.ok(joined.includes(keyword), `不可恢复清单缺「${keyword}」`);
     }
-    assert.equal(snap.virtualTime, null, '虚拟时间未建模，应为 null');
+    assert.equal(typeof snap.virtualTime, 'object', '虚拟时间应随快照落盘');
+    assert.equal(typeof snap.virtualTime.now, 'number');
     assert.equal(snap.kind, 'mini-harness/snapshot');
     assert.equal(snap.version, 1);
     await harness.close();

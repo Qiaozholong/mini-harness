@@ -12,7 +12,7 @@ export const NOT_RESTORABLE = [
   '远端模型状态：同一份 messages 重放不保证逐字复现（temperature > 0 时尤其如此）',
   'tools/*.mjs 的模块顶层状态：Node 的 ESM 缓存导致跨实例共享，不进快照',
   '工具已对外部世界产生的副作用：不可回滚，快照只记录 harness 看到的结果',
-  '墙钟时间与虚拟时间：本版本没有虚拟时钟，virtualTime 恒为 null',
+  '墙钟时间：恢复后真实计时重新开始，真实耗时不与原来对齐（虚拟时间在 virtualTime 里，会一并恢复）',
   '钩子与传输层函数（beforeTool / afterTool / transport）：恢复时需调用方重新提供',
   'API key 与任何鉴权信息：不入快照',
 ];
@@ -74,7 +74,7 @@ export function truncateAfterRound(messages, round) {
 }
 
 /** 抓取当前 harness 的状态快照（纯 JSON，可落盘、可跨进程） */
-export function captureSnapshot({ cfg, session, metrics, memory, registry, rng }) {
+export function captureSnapshot({ cfg, session, metrics, memory, registry, rng, world = null }) {
   const blackboxes = registry?.blackboxes ? [...registry.blackboxes.entries()] : [];
   const sequenceCounters = {};
   for (const [name, spec] of blackboxes) {
@@ -108,7 +108,7 @@ export function captureSnapshot({ cfg, session, metrics, memory, registry, rng }
     memory: { records: clone(memory?.records ?? []) },
     metrics: metrics?.dump ? metrics.dump() : null,
     tools: { sequenceCounters },
-    virtualTime: null,
+    virtualTime: world?.dump ? world.dump() : null,
     notRestorable: [...NOT_RESTORABLE],
   };
 }

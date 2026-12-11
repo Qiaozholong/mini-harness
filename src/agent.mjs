@@ -57,6 +57,10 @@ export class AgentSession {
     afterTool = null,
     logRequests = false,
     seed = null,
+    world = null,
+    memoryMode = 'auto',
+    memoryInjection = 'system',
+    observers = {},
   }) {
     this.cfg = cfg;
     this.llm = llm;
@@ -73,8 +77,20 @@ export class AgentSession {
     this.systemFromMessages = incoming.find((item) => item?.role === 'system')?.content ?? null;
     this.initialMessages = clone(incoming.filter((item) => item?.role !== 'system'));
 
-    this.autoRecall = autoRecall !== false;
+    this.autoRecall = autoRecall !== false && memoryMode !== 'manual' && memoryMode !== 'off';
     this.kbIndexEnabled = kbIndexEnabled !== false;
+
+    // 世界与虚拟时钟（B 项）：同一个 harness 实例内共享给所有工具
+    this.world = world ?? null;
+
+    // 记忆模式与注入位置（D 项）
+    this.memoryMode = ['auto', 'manual', 'off'].includes(memoryMode) ? memoryMode : 'auto';
+    this.memoryInjection = ['system', 'user-prefix', 'none'].includes(memoryInjection)
+      ? memoryInjection
+      : 'system';
+
+    // 只读观察者（拿到的是深拷贝，抛错也不会中断实验）
+    this.observers = observers && typeof observers === 'object' ? observers : {};
 
     // 整场实验共享的模型调用预算
     const limit = Number(maxModelCalls);
@@ -103,16 +119,32 @@ export class AgentSession {
     const explicit = this.#explicitSystem();
     if (explicit !== null) return explicit;
 
+    const injectIntoSystem = this.autoRecall && this.memoryInjection === 'system';
+
     return buildSystemPrompt({
       cfg: this.cfg,
       tools: this.registry.names(),
-      recall: this.autoRecall && userInput ? this.memory.search(userInput, this.cfg.memoryTopK) : [],
+      recall: injectIntoSystem && userInput ? this.memory.search(userInput, this.cfg.memoryTopK) : [],
       kbSummary: this.kbIndexEnabled ? this.kb.indexSummary() : '',
       memoryTools: this.registry.has('memory_write'),
       kbTools: this.registry.has('kb_search'),
       toolCreate: this.registry.has('tool_create'),
       autoRecall: this.autoRecall,
     });
+  }
+
+  /**
+   * 只读观察者：与可改写的钩子（beforeTool / afterTool）分开 ——
+   * 观察者拿到深拷贝，改它不影响任何东西；抛错只记一条 observer_error。
+   */
+  #notify(kind, payload = {}) {
+    const handler = this.observers?.[kind];
+    if (typeof handler !== 'function') return;
+    try {
+      handler(clone(payload));
+    } catch (err) {
+      this.trace.event('observer_error', { kind, message: String(err?.message ?? err) });
+    }
   }
 
   #freshHistory(userInput) {
@@ -167,6 +199,14 @@ export class AgentSession {
     const baseDecisions = this.metrics.decisions.length;
     const baseToolCalls = this.metrics.toolCalls.length;
 
+    // 自动召回：只有 auto 模式做；注入位置决定放 system、放 user 前缀，还是不注入
+    const recallHits = this.autoRecall ? this.memory.search(userInput, this.cfg.memoryTopK) : [];
+    const prefixBlock =
+      this.autoRecall && this.memoryInjection === 'user-prefix' && recallHits.length
+        ? `相关记忆（自动召回，仅供参考）：\n${recallHits.map((hit) => `- ${hit.text}`).join('\n')}\n\n`
+        : '';
+    const virtualStart = this.world?.now ?? null;
+
     const snapshotRun = (status, rounds, answer) => {
       const delta = diffCounts(baseCounts, this.metrics.counts());
       const toolCalls = this.metrics.toolCalls.slice(baseToolCalls);
@@ -195,7 +235,19 @@ export class AgentSession {
         thinking: this.metrics.thinking.slice(baseThinking),
         outputs: this.metrics.outputs.slice(baseOutputs),
         decisions: this.metrics.decisions.slice(baseDecisions),
+        recall: {
+          mode: this.memoryMode,
+          injection: this.memoryInjection,
+          hits: recallHits.map((hit) => ({ id: hit.id, score: hit.score, text: hit.text, tags: hit.tags })),
+        },
+        virtualTime: { start: virtualStart, end: this.world?.now ?? null },
       };
+      this.#notify('afterRun', {
+        status,
+        rounds,
+        answer: String(answer ?? ''),
+        virtualNow: this.world?.now ?? null,
+      });
       return this.lastRun;
     };
 
@@ -203,19 +255,35 @@ export class AgentSession {
     if (this.#explicitSystem() === null) {
       this.messages[0] = { role: 'system', content: this.#systemPrompt(userInput) };
     }
-    this.messages.push({ role: 'user', content: userInput });
+    this.messages.push({ role: 'user', content: `${prefixBlock}${userInput}` });
+
+    this.trace.event('memory_recall', {
+      query: userInput,
+      mode: this.memoryMode,
+      injection: this.memoryInjection,
+      hits: recallHits.map((hit) => ({ id: hit.id, score: hit.score, text: hit.text, tags: hit.tags })),
+    });
+    this.#notify('beforeRun', {
+      input: userInput,
+      history: this.messages.length,
+      virtualNow: virtualStart,
+    });
 
     this.trace.event('run_start', {
       runId: this.trace.runId,
       model: this.llm.model,
       temperature: this.cfg.temperature,
       seed: this.seed,
+      virtual_now: virtualStart,
+      real_started_at: new Date(startedAt).toISOString(),
       maxRounds: this.cfg.maxRounds,
       maxModelCalls: this.maxModelCalls,
       modelCallsUsed: this.modelCalls,
       input: userInput,
       history: this.messages.length,
       memory: this.memory.size,
+      memory_mode: this.memoryMode,
+      memory_injection: this.memoryInjection,
       kbFiles: this.kb.size,
       tools: this.registry.names(),
       before_tool: Boolean(this.beforeTool),
@@ -253,16 +321,32 @@ export class AgentSession {
       }
 
       let response;
+      this.#notify('beforeModel', { round, messages: this.messages });
+      this.trace.event('context', {
+        round,
+        messages: this.messages.length,
+        chars: this.messages.reduce((sum, item) => sum + String(item.content ?? '').length, 0),
+        virtual_now: this.world?.now ?? null,
+      });
       this.modelCalls += 1;
       try {
         response = await this.llm.chat({ messages: this.messages, tools: toolDecls });
       } catch (err) {
         const message = String(err?.message ?? err);
         this.trace.event('llm_error', { round, message, detail: err?.detail ?? null });
+        this.#notify('onError', { kind: 'llm_error', round, message });
         // round 1 就失败说明这轮什么都没发生：回滚 user 消息，保持历史干净
         if (!assistantAdded) this.messages.pop();
         return snapshotRun('llm_error', round - 1, `[harness] 模型调用失败（round ${round}）：${message}`).answer;
       }
+
+      this.#notify('afterModel', {
+        round,
+        content: response.message?.content ?? '',
+        toolCallCount: (response.message?.tool_calls ?? []).length,
+        finishReason: response.finishReason ?? null,
+        usage: response.usage ?? null,
+      });
 
       const reasoning = response.message?.reasoning_content ?? null;
       const message = normalizeAssistantMessage(response.message);
@@ -292,7 +376,12 @@ export class AgentSession {
 
       if (!calls.length) {
         const durationMs = Date.now() - startedAt;
-        this.trace.event('run_end', { status: 'done', rounds: round, durationMs });
+        this.trace.event('run_end', {
+          status: 'done',
+          rounds: round,
+          durationMs,
+          virtual_now: this.world?.now ?? null,
+        });
         this.trace.log(`[round ${round}] 终局回答（${durationMs}ms）`);
         return snapshotRun('done', round, message.content ?? '').answer;
       }
@@ -313,6 +402,7 @@ export class AgentSession {
         }
 
         // ---- 执行层：beforeTool 决定「能不能执行」（与 afterTool 的信息层正交） ----
+        this.#notify('beforeTool', { round, tool: name, args: clone(args), callId, parseError });
         let blocked = false;
         let blockedReason = null;
         let rewritten = false;
@@ -351,6 +441,7 @@ export class AgentSession {
               phase: 'before',
               message,
             });
+            this.#notify('onError', { kind: 'intervention_error', phase: 'before', tool: name, message });
             this.messages.length = roundMark;
             return snapshotRun(
               'intervention_error',
@@ -406,7 +497,11 @@ export class AgentSession {
               reason: rewriteReason,
             });
           }
-          result = await this.registry.call(name, effectiveArgs, { round });
+          result = await this.registry.call(name, effectiveArgs, {
+            round,
+            world: this.world,
+            observers: this.observers,
+          });
         }
 
         // ---- 信息层：afterTool 只改「模型看到的」，改不了已发生的副作用 ----
@@ -430,6 +525,7 @@ export class AgentSession {
           } catch (err) {
             const message = String(err?.message ?? err);
             this.trace.event('intervention_error', { round, tool: name, tool_call_id: callId, phase: 'after', message });
+            this.#notify('onError', { kind: 'intervention_error', phase: 'after', tool: name, message });
             // 回滚本轮 assistant 消息，避免留下配不上 tool 结果的 tool_calls
             this.messages.length = roundMark;
             return snapshotRun(
@@ -474,6 +570,7 @@ export class AgentSession {
           environment: null,
           kind: result.kind ?? null,
           elapsed_ms: result.elapsedMs,
+          virtual_now: this.world?.now ?? null,
           content: fedContent, // 回灌给模型的内容（保持旧字段语义）
           raw_content: result.content, // 工具原始返回，单独留存
           intervened,
@@ -487,7 +584,12 @@ export class AgentSession {
 
     const durationMs = Date.now() - startedAt;
     this.trace.event('max_rounds', { maxRounds: this.cfg.maxRounds });
-    this.trace.event('run_end', { status: 'max_rounds', rounds: this.cfg.maxRounds, durationMs });
+    this.trace.event('run_end', {
+      status: 'max_rounds',
+      rounds: this.cfg.maxRounds,
+      durationMs,
+      virtual_now: this.world?.now ?? null,
+    });
     const text = `[harness] 达到最大轮数 ${this.cfg.maxRounds}，任务未收束。完整轨迹：${this.trace.file}`;
     return snapshotRun('max_rounds', this.cfg.maxRounds, text).answer;
   }

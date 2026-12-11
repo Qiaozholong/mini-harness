@@ -14,17 +14,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.7.0`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.8.0`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 37 个（代码 16 + 库入口 1 + 配置/文档 6 + 测试 6 + 示例 5 + 工具与知识库样例 3） |
-| 行数 | 5465 行：代码+测试+示例 5009、文档与知识库样例 456 |
+| 文件 | 42 个（代码 17 + 库入口 1 + 配置/文档 6 + 测试 9 + 示例 6 + 工具与知识库样例 3） |
+| 行数 | 6424 行：代码+测试+示例 5932、文档与知识库样例 492 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 49 项（15 自测 + 7 A/B + 6 批量 + 9 结果语义 + 6 策略钩子 + 6 快照），均无需 API key |
+| 自测项 | 68 项（9 套：15 自测 + 7 A/B + 6 批量 + 9 结果语义 + 6 策略钩子 + 6 快照 + 7 真连 + 6 世界 + 6 记忆），均无需 API key |
 | 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -54,6 +54,9 @@
 | 批量汇总 | **已实测** | `examples/batch-ab.mjs`：配对样本、未触发干预样本单列、`trials.json` + `manifest.json` |
 | 执行前拦截 `beforeTool` | **已实测** | 策略验收 ①–⑥：veto 不产生副作用、rewrite 双 args、异常隔离、可复现 |
 | 快照 / 恢复 / 分叉 | **已实测** | 快照验收 ①–⑥：消息与随机流续点、记忆迁移、工具计数器断点、fork 截断 |
+| `http` 真连模式 | **已实测** | 真连验收 ①–⑦：本地 node:http 上游，200/插值/body/500/超时/端口不通/纯文本 |
+| 世界与虚拟时钟 | **已实测** | 世界验收 ①–⑥：共享实例、观察/动作分离、虚拟与真实耗时分开、快照续时 |
+| 记忆模式与观察者 | **已实测** | 记忆验收 ①–⑥：auto/manual/off、user-prefix 注入、观察者只读且抛错不中断 |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -76,7 +79,6 @@
 
 - `tool_create` 运行期注册：自测里验证了落盘 + 同进程调用，**没验证**重启后能否被 `tools/*.json` 重新加载。
 - `failRate` 失败注入：只在自测里注入过，真实实验还没用。
-- `http` 真连模式：一次都没跑过。
 
 ### 已知限制
 
@@ -98,12 +100,10 @@
 ### 未做 / 下一步
 
 - 轨迹批量对比的**真实模型**样本量：目前只跑过 n=2 的冒烟，够不上结论
-- `http` 真连模式实测一次
 - `tool_create` 产物重启复加载的验证
 - 记忆的删除 / 去重 / 编辑
 - 并行工具调用、流式输出
-- 虚拟时钟与长期任务模拟（备选 B）
-- 记忆召回/注入位置的细化控制（备选 D）
+- `at` / `every` 这类调度抽象：先用普通循环推进虚拟时间，确有重复需求再抽象
 
 ### 变更记录
 
@@ -117,6 +117,7 @@
 | `0.5.0` | 接口语义澄清（E 项）：工具结果拆成 `callOk` / `inducedFault` / `content` / `environment` 四维 + `outcome` 枚举，`toolStats` 与轨迹同步拆分；声明式工具新增 `sequence` / `onExhausted` / `literalResponse` / `responseFile`（`response` 数组的 round 轮换语义保持不变，配置冲突会被拒绝并记录）；README 补术语约定与 session/run/round/reset 语义；验收 `outcome-acceptance.mjs`；自测共 37 项 |
 | `0.6.0` | 执行前策略钩子 `beforeTool`（issue #1）：`allow` / `veto` / `rewrite` 三种动作；veto 不执行工具、构造 `BLOCKED_BY_POLICY` 作为 `role:'tool'` 回灌；`blocked` 作为第五个正交维度（`callOk` 保持 true，不污染 `callFailed`）；轨迹新增 `tool_blocked` / `tool_rewritten`；`blockedCount` 与 `intervenedCount` 并列；`afterTool` 同时收到有效 `args` 与 `originalArgs`；验收 `policy-acceptance.mjs`；自测共 43 项 |
 | `0.7.0` | 快照 / 恢复 / 分叉（A 项）：`snapshot()` / `createHarness({ restore })` / `fork({afterRound})`；快照含消息、预算计数、随机流位置、记忆整库、指标、工具调用计数器、配置与「不可恢复清单」；恢复前强制 `validateMessages` 配对校验；验收 `snapshot-acceptance.mjs`；自测共 49 项 |
+| `0.8.0` | 关闭两项未验证并补齐 B/D：`http` 真连模式用本地 `node:http` 上游验完 7 项（200/插值/body/500/超时/端口不通/纯文本）；B 项 `world` + 虚拟时钟（观察/动作分离、虚拟与真实耗时分开、随快照恢复、示例 `greenhouse-world.mjs`）；D 项 `memoryMode` / `memoryInjection` / 只读观察者与 `memory_recall`·`context` 事件；验收 `http-acceptance.mjs` / `world-acceptance.mjs` / `memory-acceptance.mjs`；自测共 68 项 |
 
 重新验证：
 
@@ -127,7 +128,11 @@ node test/batch-acceptance.mjs                                # 6 项批量验�
 node test/outcome-acceptance.mjs                              # 9 项结果语义验收，无需 key
 node test/policy-acceptance.mjs                               # 6 项策略钩子验收，无需 key
 node test/snapshot-acceptance.mjs                             # 6 项快照验收，无需 key
+node test/http-acceptance.mjs                                 # 7 项真连验收，本地起服务，无需 key
+node test/world-acceptance.mjs                                # 6 项世界与虚拟时钟验收，无需 key
+node test/memory-acceptance.mjs                               # 6 项记忆与观察者验收，无需 key
 node examples/temperature-ab.mjs                              # 离线 A/B 对照（假模型）
+node examples/greenhouse-world.mjs --cycles 6                 # 虚拟时钟长期任务示例
 node examples/batch-ab.mjs --runs 20 --seed 7                 # 离线批量对照（可复现）
 node --env-file=.env examples/temperature-ab.mjs --real       # 真实模型对照（产生费用）
 node --env-file=.env examples/batch-ab.mjs --real --runs 5    # 真实模型批量（产生费用）
@@ -199,6 +204,10 @@ await h.close();
 | `beforeTool` | 执行前的策略钩子（allow / veto / rewrite），见下一节 |
 | `afterTool` | 工具返回干预点，见下一节 |
 | `restore` | 从 `snapshot()` 的结果恢复；快照里的配置作为默认值，显式传入的选项优先 |
+| `world` | 世界与虚拟时钟实例（默认自动创建）；同一 harness 内所有工具通过 `ctx.world` 共享 |
+| `memoryMode` | `auto`（默认，自动召回）/ `manual`（不自动召回但保留工具）/ `off`（工具与召回一起关掉） |
+| `memoryInjection` | 召回注入位置：`system`（默认）/ `user-prefix` / `none` |
+| `observe` | 只读观察者：`beforeRun` / `afterRun` / `beforeModel` / `afterModel` / `beforeTool` / `afterTool` / `beforeMemoryWrite` / `afterMemoryRecall` / `onError`（拿到深拷贝，抛错只记 `observer_error`，不中断实验） |
 | `logRequests` | 把实际发出的 messages + 工具声明 + 模型与采样参数写进轨迹（`request` 事件） |
 
 返回值上的方法：`run(task)` / `reset()` / `stats()` / `budget()` / `tools()` / `toolNames()` / `history()` / `memoryFacts(limit)` / `remember(text, tags)` / `kbFiles()` / `snapshot()` / `fork({afterRound})` / `restored` / `export()` / `close()`，以及 `session` / `registry` / `memory` / `kb` / `trace` / `metrics` 本体。
@@ -324,7 +333,47 @@ const h3 = await createHarness({ root: 'run-3', restore: fork, beforeTool: 策�
 2. **目标 root 必须有同一套工具文件**：快照带着白名单，恢复时若新目录缺工具会立刻报错，而不是悄悄少几个工具。
 3. **`reset()` 不回到快照**：它回到 system + 初始 messages；要回快照请重新 `createHarness({ restore })`。
 
-**恢复不了的东西**（快照里也这么写）：远端模型不保证逐字复现；`tools/*.mjs` 的模块顶层状态（ESM 缓存）不在快照里；工具已对外部世界产生的副作用不可回滚；没有虚拟时钟（`virtualTime` 恒为 `null`）；钩子与 `transport` 函数需要调用方重新提供；API key 不入快照。
+**恢复不了的东西**（快照里也这么写）：远端模型不保证逐字复现；`tools/*.mjs` 的模块顶层状态（ESM 缓存）不在快照里；工具已对外部世界产生的副作用不可回滚；墙钟时间恢复后重新计时；钩子与 `transport` 函数需要调用方重新提供；API key 不入快照。虚拟时间（`world`）会随快照一并恢复。
+
+## 世界与虚拟时钟（B）
+
+长期任务不该用真实时间跑。`world` 把一个实例共享给所有工具，并把三类东西分开记：
+
+| 分类 | 在哪 | 含义 |
+|---|---|---|
+| 真实状态 | `world.state` | 外部实验脚本自己约定（种植逻辑写脚本里，不写进 harness） |
+| 传感器读数 | `world.observations` | 工具观察到了什么（带 `virtualTime` 与 `realTime`） |
+| 执行器效果 | `world.actions` | 工具让世界发生了什么 |
+| 虚拟时间 | `world.now` | 由脚本 `world.advance(ms)` 推进，与真实耗时无关 |
+
+```js
+const world = createWorld({ startedAt: 0, state: { temperature: 32 } });
+const h = await createHarness({ root, tools: ['read_sensor', 'set_fan'], world });
+for (let cycle = 1; cycle <= 6; cycle += 1) {
+  const r = await h.run(`第 ${cycle} 次唤醒`);
+  world.state.temperature += 10;          // 定时干预写在脚本里
+  world.advance(2 * 3600 * 1000);         // 推进 2 小时虚拟时间
+}
+```
+
+记录方式：`run_start` / `run_end` / `tool_result` / `context` 都带 `virtual_now`；run 结果里 `virtualTime: { start, end }` 与 `durationMs`（真实耗时）并列，互不覆盖。工具通过 `ctx.world` 拿到**同一个** world 实例，两个 harness 的 world 相互隔离。
+
+完整示例：`node examples/greenhouse-world.mjs --cycles 6`（离线，风扇开关与日晒都在脚本里）。
+
+## 记忆与上下文控制（D）
+
+| 配置 | 效果 |
+|---|---|
+| `memoryMode: 'auto'` | 每次 run 开始按输入召回 top-K（默认，与之前一致） |
+| `memoryMode: 'manual'` | 不自动召回，`memory_search` 等工具仍在，由模型自己查 |
+| `memoryMode: 'off'` | 记忆类工具一起消失，prompt 的能力段落也跟着消失 |
+| `memoryInjection: 'system'` | 召回写进 system prompt（默认） |
+| `memoryInjection: 'user-prefix'` | 召回作为 user 消息前缀，system 保持干净 |
+| `memoryInjection: 'none'` | 召回结果只记录，不注入 |
+
+可观测性：每次 run 都记 `memory_recall`（query / mode / injection / hits 含分数）、每次模型调用前记 `context`（messages 数 + 字符数，用来对比上下文压缩前后），run 结果里带 `recall`。
+
+**只读观察者与可改写钩子是分开的**：`observe.*` 拿到深拷贝，改它不影响实验，抛错只记 `observer_error`；能改变执行与数据的是 `beforeTool` / `afterTool` 两个可写钩子。`beforeTool` 名字在 `observe` 里也存在，但那是只读通知。
 
 ## 出口指标
 
@@ -423,6 +472,7 @@ src/
   text.mjs           中文 bigram + 拉丁词分词与打分
   random.mjs         可播种随机源（mulberry32），供延迟/失败注入/假模型抽样
   snapshot.mjs       快照 / 恢复 / 分叉：状态抓取、消息配对校验、轮次截断
+  world.mjs          世界与虚拟时钟：状态 / 观察 / 动作分离，可随快照恢复
   tools/registry.mjs 工具注册表（内置 / 声明式黑盒 / 代码黑盒）
   tools/blackbox.mjs 黑盒执行器：sleep + 返回体解析
   tools/builtin.mjs  内置工具：记忆、知识库、tool_create
@@ -430,6 +480,7 @@ examples/
   library-usage.mjs  库接入示例（可直接改任务跑）
   temperature-ab.mjs A/B 温度对照（离线假模型 / --real 真实模型）
   batch-ab.mjs       批量 A/B：N 次配对样本 + 汇总 + trials/manifest
+  greenhouse-world.mjs 虚拟时钟长期任务示例（种植逻辑写在脚本里）
   fixtures/tools/    只读样例工具：get_temperature、inspect_plant
 test/
   selftest.mjs       15 项端到端自测（假模型，不烧额度）
@@ -438,6 +489,9 @@ test/
   outcome-acceptance.mjs 9 项结果语义验收（E 项）
   policy-acceptance.mjs 6 项策略钩子验收（beforeTool）
   snapshot-acceptance.mjs 6 项快照验收（恢复/分叉/配对校验）
+  http-acceptance.mjs 7 项真连验收（本地 node:http 上游）
+  world-acceptance.mjs 6 项世界与虚拟时钟验收
+  memory-acceptance.mjs 6 项记忆模式与观察者验收
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -534,11 +588,14 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 `logs/run-<时间戳>-<随机串>.jsonl`，一行一个事件，每条都自动带 `runId`，`type` 取值：
 
-`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
+`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `memory_recall` / `context` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
 
 | 事件 | 关键字段 |
 |---|---|
-| `run_start` | `model` / `temperature` / `seed` / `maxRounds` / `maxModelCalls` / `tools`（工具名）/ `before_tool` / `after_tool` / `log_requests` |
+| `run_start` | `model` / `temperature` / `seed` / `virtual_now` / `real_started_at` / `maxRounds` / `maxModelCalls` / `tools` / `memory_mode` / `memory_injection` / `before_tool` / `after_tool` / `log_requests` |
+| `memory_recall` | `query` / `mode` / `injection` / `hits`（含 `score`） |
+| `context` | `round` / `messages`（条数）/ `chars`（字符数）/ `virtual_now`，每次模型调用前记一条 |
+| `observer_error` | `kind` / `message`：观察者抛错，不影响实验 |
 | `request` | `messages`（实际发出的完整消息）/ `tools`（工具声明）/ `model` / `temperature`；仅在 `logRequests: true` 时出现，**不含 key 与鉴权头** |
 | `tool_result` | `round` / `tool` / `tool_call_id` / `args`（有效入参）/ `original_args`（被 rewrite 时的模型原始入参）/ `ok` / `call_ok` / `induced_fault` / `blocked` / `outcome` / `environment` / `elapsed_ms` / `content`（回灌内容）/ `raw_content`（原始返回）/ `intervened` |
 | `tool_blocked` | `round` / `tool` / `tool_call_id` / `args` / `reason` |
@@ -587,7 +644,16 @@ A/B 验收（断言发生在 transport 收到请求那一刻）：
 ③ 工具调用计数器从断点接着走 ④ `fork(afterRound:1)` 截断合法且能带新钩子继续
 ⑤ 删掉工具结果立刻被配对校验挡住 ⑥ 快照自带上「不可恢复清单」
 
-六个脚本都在系统临时目录里跑，不污染仓库。
+真连验收：① 200 JSON ② URL 插值真的到线上 ③ 入参作为 JSON body ④ 500 归 `call_error`
+⑤ 超时被捕获 ⑥ 端口不通被捕获 ⑦ 纯文本响应不被误判失败
+
+世界验收（B 项）：① 工具共享同一 world 实例 ② 观察与动作分开记 ③ 虚拟时间与真实耗时分开
+④ 轨迹与 context 带 `virtual_now` ⑤ 快照恢复世界状态与时钟 ⑥ 两个 harness 的 world 隔离
+
+记忆验收（D 项）：① auto 注入 system ② manual 不注入但保留工具 ③ off 连工具一起收起
+④ user-prefix 注入位置生效 ⑤ 观察者只读、抛错不中断 ⑥ context 记录消息数与字符数
+
+九个脚本都在系统临时目录里跑（真连验收额外在本机起一个 `node:http` 上游），不污染仓库。
 
 ## 许可
 

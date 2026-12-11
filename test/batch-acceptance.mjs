@@ -141,6 +141,8 @@ try {
     });
     assert.equal(typeof harness.seed, 'number');
     await harness.run('x');
+    // 轨迹写入是排队异步的：读文件前先刷队列，否则是竞态
+    await harness.trace.flush();
     const log = await (await import('node:fs/promises')).readFile(harness.session.lastRun.traceFile, 'utf8');
     assert.ok(log.includes(`"seed":${harness.seed}`), '轨迹里没有记录 seed');
     await harness.close();

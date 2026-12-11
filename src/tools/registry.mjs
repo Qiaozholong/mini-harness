@@ -18,12 +18,24 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * 需要每实例独立状态时请用声明式 JSON 工具或另行设计。
  */
 export class ToolRegistry {
-  constructor({ cfg, memory, kb, trace, disableBuiltins = false, whitelist = null, rng = null }) {
+  constructor({
+    cfg,
+    memory,
+    kb,
+    trace,
+    disableBuiltins = false,
+    disableMemoryTools = false,
+    whitelist = null,
+    rng = null,
+    world = null,
+  }) {
     this.cfg = cfg;
     this.memory = memory;
     this.kb = kb;
     this.trace = trace;
     this.rng = rng;
+    this.world = world;
+    this.disableMemoryTools = Boolean(disableMemoryTools);
     this.disableBuiltins = Boolean(disableBuiltins);
     this.whitelist = Array.isArray(whitelist) ? new Set(whitelist) : null;
     this.builtins = new Map();
@@ -41,6 +53,8 @@ export class ToolRegistry {
         cfg: this.cfg,
         trace: this.trace,
       })) {
+        // memoryMode: 'off' 时把记忆类工具一起收起来（prompt 的能力段落也会跟着消失）
+        if (this.disableMemoryTools && builtin.name.startsWith('memory_')) continue;
         this.builtins.set(builtin.name, builtin);
       }
     }
@@ -295,7 +309,11 @@ export class ToolRegistry {
       try {
         const latency = pickLatency(mod.meta?.latencyMs, this.rng);
         if (latency) await sleep(latency);
-        const output = await mod.fn(args ?? {}, { ...ctx, rng: ctx.rng ?? this.rng });
+        const output = await mod.fn(args ?? {}, {
+          ...ctx,
+          rng: ctx.rng ?? this.rng,
+          world: ctx.world ?? this.world,
+        });
         return {
           ...base,
           content: typeof output === 'string' ? output : JSON.stringify(output),
