@@ -62,6 +62,7 @@ export class AgentSession {
     memoryInjection = 'system',
     observers = {},
     systemAppend = null,
+    deferResolver = null,
   }) {
     this.cfg = cfg;
     this.llm = llm;
@@ -95,6 +96,9 @@ export class AgentSession {
 
     // system 追加段：整体替换会丢掉默认提示，这里给一个只追加的入口（issue #2）
     this.systemAppend = systemAppend === undefined || systemAppend === null ? null : String(systemAppend);
+
+    // defer 决策解析器（issue #5）：beforeTool 返回 defer 时，由它给出放行/拒绝
+    this.deferResolver = typeof deferResolver === 'function' ? deferResolver : null;
 
     // 整场实验共享的模型调用预算
     const limit = Number(maxModelCalls);
@@ -240,6 +244,7 @@ export class AgentSession {
         toolCalls,
         intervenedCount: toolCalls.filter((call) => call.intervened).length,
         blockedCount: toolCalls.filter((call) => call.blocked).length,
+        deferredCount: toolCalls.filter((call) => call.deferred).length,
         thinking: this.metrics.thinking.slice(baseThinking),
         outputs: this.metrics.outputs.slice(baseOutputs),
         decisions: this.metrics.decisions.slice(baseDecisions),
@@ -415,6 +420,7 @@ export class AgentSession {
         let blockedReason = null;
         let rewritten = false;
         let rewriteReason = null;
+        let deferred = false;
         let effectiveArgs = args;
 
         if (this.beforeTool && !parseError) {
@@ -436,6 +442,43 @@ export class AgentSession {
               effectiveArgs = clone(decision.args);
               rewritten = true;
               rewriteReason = decision.reason ?? null;
+            } else if (action === 'defer') {
+              // 挂起等外部决策（issue #5）：交给 deferResolver，拿到 approve / reject
+              this.trace.event('tool_deferred', {
+                round,
+                tool: name,
+                tool_call_id: callId,
+                args,
+                reason: decision.reason ?? null,
+              });
+              this.#notify('beforeTool', { round, tool: name, args: clone(args), callId, deferred: true });
+
+              if (!this.deferResolver) {
+                // 没有解析器却要求挂起：明确报错，不静默放行也不静默拦截
+                throw new Error('beforeTool 返回 defer，但没有配置 deferResolver');
+              }
+              const verdict = await this.deferResolver({
+                tool: name,
+                args: clone(args),
+                callId,
+                round,
+                reason: decision.reason ?? null,
+              });
+              const approve = verdict?.approve === true;
+              this.trace.event('tool_deferred_decided', {
+                round,
+                tool: name,
+                tool_call_id: callId,
+                approve,
+                reason: verdict?.reason ?? null,
+              });
+              if (approve) {
+                deferred = true;
+              } else {
+                blocked = true;
+                blockedReason = verdict?.reason ?? decision.reason ?? 'deferred-rejected';
+                deferred = true;
+              }
             } else if (action !== 'allow') {
               // 未知 action 不静默通过，避免策略写错却看起来生效
               throw new Error(`beforeTool 返回未知 action：${String(action)}`);
@@ -552,6 +595,7 @@ export class AgentSession {
           callOk: result.callOk ?? null,
           inducedFault: result.inducedFault ?? false,
           blocked: Boolean(result.blocked),
+          deferred,
           elapsedMs: result.elapsedMs,
           args: effectiveArgs,
           originalArgs: rewritten ? args : null,

@@ -42,11 +42,11 @@
 | 项 | 值 |
 |---|---|
 | 文件 | 45 个（代码 17 + 库入口 1 + 配置/文档 7 + 测试 11 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 7974 行：代码+测试+示例 7171、文档 803 |
+| 行数 | 8244 行：代码+测试+示例 7381、文档 863 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 85 项（13 套），均无需 API key |
-| 轨迹事件类型 | 12 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
+| 自测项 | 89 项（14 套），均无需 API key |
+| 轨迹事件类型 | 17 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
 
@@ -70,6 +70,7 @@
 | 输入控制（system / messages / 白名单 / 关内置） | **已实测** | 验收 ①：两组首次请求 `deepEqual` |
 | 两组状态隔离 | **已实测** | 验收 ③：互换顺序跑两次，记忆与动态工具都不串组 |
 | 模型调用预算 `maxModelCalls` | **已实测** | 验收 ⑤：3 次后停发请求，轨迹有 `budget_exhausted` |
+| 挂起等外部决策 `defer` | **已实测** | 策略验收：defer+approve 真执行 / defer+reject 不执行 / 无解析器报错 / 解析器抛错不冒充工具故障 |
 | 空字符串回灌 | **已实测** | 验收 ④ + 真实 API 探针：模型如实答「结果为空，没拿到读数」 |
 | 可复现随机源 `seed` | **已实测** | 批量验收 ①–④：同 seed 两批观测字段逐项一致，换 seed 即变 |
 | 批量汇总 | **已实测** | `examples/batch-ab.mjs`：配对样本、未触发干预样本单列、`trials.json` + `manifest.json` |
@@ -197,6 +198,7 @@ await h.close();
 | `disableKbIndex` | system prompt 不含知识库索引 |
 | `maxModelCalls` | 整场实验共享的模型调用预算；耗尽后不再发请求、`status=budget_exhausted` 且会话置为 halted |
 | `beforeTool` | 执行前的策略钩子（allow / veto / rewrite），见下一节 |
+| `deferResolver` | `beforeTool` 返回 `defer` 时的决策解析器：`async ({tool,args,callId,round,reason}) => ({approve, reason})`（issue #5） |
 | `afterTool` | 工具返回干预点，见下一节 |
 | `restore` | 从 `snapshot()` 的结果恢复；快照里的配置作为默认值，显式传入的选项优先 |
 | `world` | 世界与虚拟时钟实例（默认自动创建）；同一 harness 内所有工具通过 `ctx.world` 共享 |
@@ -635,7 +637,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 `logs/run-<时间戳>-<随机串>.jsonl`，一行一个事件，每条都自动带 `runId`，`type` 取值：
 
-`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `memory_recall` / `context` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
+`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`
 
 | 事件 | 关键字段 |
 |---|---|
@@ -661,7 +663,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-13 套 / 85 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+14 套 / 89 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 `test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 

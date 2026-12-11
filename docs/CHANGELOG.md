@@ -16,6 +16,7 @@
 | `0.8.1` | 关闭最后两项：`tool_create` 产物在**子进程真重启**后仍能复加载（验收 5 项，含重复注册 `NAME_TAKEN`、白名单精确生效）；真实模型批量补到 **n=20/组**并记录统计（A 重测 0/20、B 重测 20/20，tokens 1.83×）；自测共 73 项 |
 | `0.9.0` | 处理 issue #3 / #4 / #8：模块工具拿到每实例 `ctx.state`（替代 `globalThis`）、业务失败可用 `__outcome` 表达并从回灌内容剥离、工具加载失败在 `silent:false` 时打印且白名单报错带上具体原因；新增 [AGENTS.md](../AGENTS.md)（agent 快速上手版）；验收 `tool-context-acceptance.mjs`（5 项）；自测共 78 项 |
 | `0.10.0` | issue #2：`systemAppend`（只追加不替换，快照可恢复）；issue #7 / #9 / #11：README 加目录、变更记录与验收清单拆到 `docs/`、新增 `meta-acceptance.mjs` 机检「测试一律不调真实模型」且文档套件表与实际文件一致；自测共 82 项 |
+| `0.11.0` | issue #5：`deferResolver` + `beforeTool` 的 `defer` —— 挂起期间在 run 内 await 外部决策，approve 则执行、reject 则按策略拦截回灌；无解析器/解析器抛错都走 `intervention_error`，不静默放行；轨迹新增 `tool_deferred` / `tool_deferred_decided`，`run().deferredCount` 与 `blockedCount` 并列；验收 `defer-acceptance.mjs`（4 项）；自测共 89 项 |
 
 ## 重新验证
 

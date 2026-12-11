@@ -66,6 +66,7 @@ export async function createHarness(options = {}) {
     options.disableKbIndex !== undefined ? options.disableKbIndex : restoreCfg.kbIndexEnabled === false;
   const beforeTool = options.beforeTool ?? null;
   const afterTool = options.afterTool ?? null;
+  const deferResolver = options.deferResolver ?? null;
   const logRequests = options.logRequests === true;
 
   // ---- B：世界与虚拟时钟（每实例一份，工具通过 ctx.world 拿到同一个） ----
@@ -155,6 +156,7 @@ export async function createHarness(options = {}) {
     memoryInjection,
     observers: observe,
     systemAppend,
+    deferResolver,
   });
 
   // ---- 从快照恢复 ----

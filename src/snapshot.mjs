@@ -13,7 +13,7 @@ export const NOT_RESTORABLE = [
   'tools/*.mjs 的模块顶层状态：Node 的 ESM 缓存导致跨实例共享，不进快照',
   '工具已对外部世界产生的副作用：不可回滚，快照只记录 harness 看到的结果',
   '墙钟时间：恢复后真实计时重新开始，真实耗时不与原来对齐（虚拟时间在 virtualTime 里，会一并恢复）',
-  '钩子与传输层函数（beforeTool / afterTool / transport）：恢复时需调用方重新提供',
+  '钩子与决策函数（beforeTool / afterTool / deferResolver / transport）：恢复时需调用方重新提供',
   'API key 与任何鉴权信息：不入快照',
 ];
 

@@ -102,6 +102,7 @@ export class Metrics {
     callOk = null,
     inducedFault = false,
     blocked = false,
+    deferred = false,
   }) {
     const entry = this.tools.get(tool) ?? {
       tool,
@@ -136,6 +137,7 @@ export class Metrics {
       callOk,
       inducedFault: Boolean(inducedFault),
       blocked: Boolean(blocked),
+      deferred: Boolean(deferred),
       environment: null,
       elapsedMs: Number(elapsedMs) || 0,
       args,
