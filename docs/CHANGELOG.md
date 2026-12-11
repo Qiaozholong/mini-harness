@@ -17,6 +17,7 @@
 | `0.9.0` | 处理 issue #3 / #4 / #8：模块工具拿到每实例 `ctx.state`（替代 `globalThis`）、业务失败可用 `__outcome` 表达并从回灌内容剥离、工具加载失败在 `silent:false` 时打印且白名单报错带上具体原因；新增 [AGENTS.md](../AGENTS.md)（agent 快速上手版）；验收 `tool-context-acceptance.mjs`（5 项）；自测共 78 项 |
 | `0.10.0` | issue #2：`systemAppend`（只追加不替换，快照可恢复）；issue #7 / #9 / #11：README 加目录、变更记录与验收清单拆到 `docs/`、新增 `meta-acceptance.mjs` 机检「测试一律不调真实模型」且文档套件表与实际文件一致；自测共 82 项 |
 | `0.11.0` | issue #5：`deferResolver` + `beforeTool` 的 `defer` —— 挂起期间在 run 内 await 外部决策，approve 则执行、reject 则按策略拦截回灌；无解析器/解析器抛错都走 `intervention_error`，不静默放行；轨迹新增 `tool_deferred` / `tool_deferred_decided`，`run().deferredCount` 与 `blockedCount` 并列；验收 `defer-acceptance.mjs`（4 项）；自测共 89 项 |
+| `0.12.0` | Token 与费用统计：`src/cost.mjs`（按 Official 刊例价、峰谷时段、缓存命中/未命中拆分）+ `run().cost` + `h.cost()`；未知模型标 `assumedPricing`、节假日需自行传入；新增 `docs/ROADMAP.md`（A–F 现状 + Perennial 联调四项缺口 + 暂缓清单的判定规则）；验收 `cost-acceptance.mjs`（8 项）；自测共 97 项 |
 
 ## 重新验证
 

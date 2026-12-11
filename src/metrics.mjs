@@ -18,6 +18,8 @@ export class Metrics {
     this.startedAt = Date.now();
     this.llmCalls = 0;
     this.usage = { prompt: 0, completion: 0, total: 0, cached: 0 };
+    // 按模型分开累计：费用统计要用（不同模型单价不同）
+    this.byModel = new Map();
     this.tools = new Map();
     this.thinking = [];
     this.outputs = [];
@@ -31,6 +33,7 @@ export class Metrics {
     return {
       llmCalls: this.llmCalls,
       usage: { ...this.usage },
+      byModel: [...this.byModel.values()].map((entry) => ({ ...entry })),
       tools: [...this.tools.values()].map((entry) => ({ ...entry, outcomes: { ...entry.outcomes } })),
       thinking: structuredClone(this.thinking),
       outputs: structuredClone(this.outputs),
@@ -44,6 +47,7 @@ export class Metrics {
   load(state = {}) {
     this.llmCalls = Number(state.llmCalls) || 0;
     this.usage = { prompt: 0, completion: 0, total: 0, cached: 0, ...(state.usage ?? {}) };
+    this.byModel = new Map((state.byModel ?? []).map((entry) => [entry.model, { ...entry }]));
     this.tools = new Map(
       (state.tools ?? []).map((entry) => [entry.tool, { ...entry, outcomes: { ...(entry.outcomes ?? {}) } }]),
     );
@@ -56,7 +60,7 @@ export class Metrics {
     return this;
   }
 
-  recordLlm({ round, usage, finishReason }) {
+  recordLlm({ round, usage, finishReason, model = 'unknown' }) {
     this.llmCalls += 1;
     if (usage) {
       this.usage.prompt += Number(usage.prompt_tokens) || 0;
@@ -64,8 +68,23 @@ export class Metrics {
       this.usage.total += Number(usage.total_tokens) || 0;
       this.usage.cached += Number(usage.prompt_cache_hit_tokens) || 0;
     }
+
+    // 按模型累计（费用统计按模型单价算）
+    const perModel = this.byModel.get(model) ?? { model, calls: 0, prompt: 0, completion: 0, total: 0, cached: 0 };
+    perModel.calls += 1;
+    perModel.prompt += Number(usage?.prompt_tokens) || 0;
+    perModel.completion += Number(usage?.completion_tokens) || 0;
+    perModel.total += Number(usage?.total_tokens) || (Number(usage?.prompt_tokens) || 0) + (Number(usage?.completion_tokens) || 0);
+    perModel.cached += Number(usage?.prompt_cache_hit_tokens) || 0;
+    this.byModel.set(model, perModel);
+
     this.lastFinishReason = finishReason ?? null;
     return round;
+  }
+
+  /** 按模型拆分的用量（费用统计的输入） */
+  usageByModel() {
+    return [...this.byModel.values()].sort((a, b) => b.total - a.total);
   }
 
   recordThinking({ round, text, source = 'reasoning_content' }) {

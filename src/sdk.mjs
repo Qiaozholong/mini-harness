@@ -4,6 +4,7 @@ import { KnowledgeBase } from './kb.mjs';
 import { createLlm } from './llm.mjs';
 import { MemoryStore } from './memory.mjs';
 import { Metrics } from './metrics.mjs';
+import { summarizeCost } from './cost.mjs';
 import { createRng } from './random.mjs';
 import {
   NOT_RESTORABLE,
@@ -67,6 +68,7 @@ export async function createHarness(options = {}) {
   const beforeTool = options.beforeTool ?? null;
   const afterTool = options.afterTool ?? null;
   const deferResolver = options.deferResolver ?? null;
+  const pricing = options.pricing ?? null;
   const logRequests = options.logRequests === true;
 
   // ---- B：世界与虚拟时钟（每实例一份，工具通过 ctx.world 拿到同一个） ----
@@ -157,6 +159,7 @@ export async function createHarness(options = {}) {
     observers: observe,
     systemAppend,
     deferResolver,
+    pricing,
   });
 
   // ---- 从快照恢复 ----
@@ -225,6 +228,21 @@ export async function createHarness(options = {}) {
     /** 整场实验的累计指标（不是单次 run 的） */
     stats() {
       return metrics.snapshot();
+    },
+
+    /**
+     * Token 与费用报告（整场实验累计）。
+     * @param {{at?: Date, tier?: 'peak'|'offPeak', pricing?: object, holidays?: string[]}} [options]
+     */
+    cost(options = {}) {
+      return summarizeCost(
+        metrics.usageByModel().map((entry) => ({
+          model: entry.model,
+          calls: entry.calls,
+          usage: { prompt: entry.prompt, completion: entry.completion, cached: entry.cached },
+        })),
+        { at: options.at ?? new Date(), tier: options.tier, pricing: options.pricing ?? pricing, holidays: options.holidays },
+      );
     },
 
     /** 模型调用预算状态 */
