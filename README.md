@@ -41,12 +41,12 @@
 
 | 项 | 值 |
 |---|---|
-| 文件 | 45 个（代码 17 + 库入口 1 + 配置/文档 7 + 测试 11 + 示例 6 + 工具与知识库样例 3） |
-| 行数 | 9037 行：代码+测试+示例 8071、文档 966 |
+| 文件 | 57 个（代码 18 + 库入口 1 + 配置/文档 10 + 测试 17 + 示例 7 + 工具与知识库样例 3） |
+| 行数 | 9454 行：代码+测试+示例 8451、文档 1003 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 97 项（15 套），均无需 API key |
-| 轨迹事件类型 | 17 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `llm_error` / `intervention_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
+| 自测项 | 105 项（16 套），均无需 API key |
+| 轨迹事件类型 | 19 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / `compacted` / `audit_written` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
 
@@ -83,6 +83,10 @@
 | 业务失败表达 `__outcome` | **已实测** | 工具上下文验收 ③：提取为 `outcome`、`ok=false`、标记从回灌内容剥离 |
 | 加载失败可见 | **已实测** | 工具上下文验收 ④–⑤：白名单报错带原因、`silent:false` 打印清单 |
 | Token 与费用统计 | **已实测** | 费用验收 ①–⑧：命中率、官方单价计费、峰谷翻倍、北京时间判定、多模型与未知兜底、汇总＝逐 run 相加 |
+| 跨期压缩 `compact` | **已实测** | 联调验收 ①–②：原地替换历史、同轨迹继续；破坏 `tool_call` 配对的历史被拒 |
+| 审计通道 `audit` | **已实测** | 联调验收 ③：写 `audit/<runId>.jsonl`，messages 不变，轨迹只记元信息 |
+| 跨实例共享预算 | **已实测** | 联调验收 ④：`{ used, limit }` 两个 harness 共用，耗尽后都不再发请求 |
+| 定时任务 `at` / `every` | **已实测** | 联调验收 ⑤–⑧：按虚拟时钟触发、一次性自动注销、可 cancel、回调抛错不中断 |
 
 ### 已实测记录（真实 API，非模拟）
 
@@ -387,6 +391,38 @@ for (let cycle = 1; cycle <= 6; cycle += 1) {
 记录方式：`run_start` / `run_end` / `tool_result` / `context` 都带 `virtual_now`；run 结果里 `virtualTime: { start, end }` 与 `durationMs`（真实耗时）并列，互不覆盖。工具通过 `ctx.world` 拿到**同一个** world 实例，两个 harness 的 world 相互隔离。
 
 完整示例：`node examples/greenhouse-world.mjs --cycles 6`（离线，风扇开关与日晒都在脚本里）。
+
+### 跨期压缩（`compact`）与审计通道（`audit`）
+
+长跑实验（如 Project-Perennial 的 90 天 × 48 时段）需要「同一场实验里换掉对话历史」：
+
+```js
+h.compact({ messages: [{ role: 'user', content: handoverBrief }], note: '跨期交接' });
+// 原地替换 + 自动补回 system + tool_call 配对校验 + 轨迹记 compacted
+// 同一条轨迹、同一份指标、同一个预算计数器继续用（不必新建 harness）
+```
+
+只归档、不给模型看的数据走 `audit`：
+
+```js
+await h.audit('device_log', { tempC: 19.5, soil: 54 });
+// 写 <root>/audit/<runId>.jsonl；messages 完全不变；轨迹只记 audit_written 元信息
+```
+
+### 定时任务（`at` / `every`）
+
+长期实验常要「每半小时记一次」「第 3 天归档一次」。别在脚本里手写时间循环：
+
+```js
+const every = world.every('30m', ({ now }) => log(`半小时到了：${now}`));
+world.at('3d', () => archive());   // 一次性，触发后自动注销
+every.cancel();
+
+world.advance(90 * 60 * 1000);     // 跨过触发点就按时间顺序执行
+world.timerRuns;                    // { id, at, label, run, error? }
+```
+
+边界（有意为之）：回调必须**同步**；不做 cron 表达式、依赖图、重试。回调抛错记进 `timerRuns[].error`，不影响其它任务与时间推进。定时器的**回调函数不随快照恢复**，恢复后需重新注册。
 
 ## 记忆与上下文控制（D）
 
@@ -697,7 +733,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-15 套 / 97 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+16 套 / 105 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 `test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 

@@ -20,9 +20,10 @@
 | `system-append-acceptance.mjs` | 4 | 否 | append 追加在默认提示后 / 显式 system 与 append 拼接 / 不传时行为不变 / append 进快照可恢复 |
 | `defer-acceptance.mjs` | 4 | 否 | defer+approve 真执行 / defer+reject 不执行且理由回灌 / 无 deferResolver 报错 / 解析器抛错走 `intervention_error` |
 | `cost-acceptance.mjs` | 8 | 否 | 缓存命中率与未命中拆分 / 官方单价计费 / 峰谷翻倍 / 北京时间判定 / 多模型与未知兜底 / 汇总等于逐 run 相加 / 自定义价覆盖 / 价表快照 |
+| `integration-gaps-acceptance.mjs` | 8 | 否 | compact 换历史且同轨迹继续 / compact 拒绝坏配对 / audit 写独立文件且不改 messages / 共享预算跨实例 / every 按序触发 / at 一次性自动注销 / cancel 与时长解析 / 定时回调抛错不中断 |
 | `meta-acceptance.mjs` | 3 | 否 | 测试文件不含真实模型调用 / 每个测试都注入假 transport / 本文档套件表与实际文件一致 |
 
-合计 **97 项**。跑全部：`npm test`。
+合计 **105 项**。跑全部：`npm test`。
 
 ## 惯例
 
