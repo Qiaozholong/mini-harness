@@ -41,35 +41,92 @@ function normalizeAssistantMessage(message = {}) {
  * 不伪装成工具故障。
  */
 export class AgentSession {
-  constructor({
-    cfg,
-    llm,
-    registry,
-    memory,
-    kb,
-    trace,
-    metrics,
-    silent = false,
-    systemText,
-    initialMessages = [],
-    autoRecall = true,
-    kbIndexEnabled = true,
-    maxModelCalls = null,
-    budget = null,
-    beforeTool = null,
-    afterTool = null,
-    logRequests = false,
-    seed = null,
-    world = null,
-    memoryMode = 'auto',
-    memoryInjection = 'system',
-    observers = {},
-    systemAppend = null,
-    deferResolver = null,
-    pricing = null,
-    captureState = null,
-    checkpointLimit = 32,
-  }) {
+  /**
+   * 两种构造形状都支持（issue #24）：
+   *
+   *   // A. 扁平（既有写法，SDK 与外部调用方还在用）
+   *   new AgentSession({ cfg, llm, registry, memory, kb, trace, metrics, ... })
+   *
+   *   // B. 分组（推荐）：可保存的实验配置 vs 运行时依赖分开
+   *   new AgentSession({
+   *     config: { maxModelCalls, memoryMode, systemAppend, ... },
+   *     deps:   { cfg, llm, registry, memory, kb, trace, metrics, world, rng, ... },
+   *   })
+   *
+   * 分组的用处：`config` 里都是可序列化、可进快照的实验条件；
+   * `deps` 里是组件实例、回调与共享引用（budgetRef），不该被序列化。
+   */
+  constructor(input = {}) {
+    const { config: configGroup = {}, deps: depsGroup = {}, ...flatInput } = input ?? {};
+    const {
+      cfg,
+      llm,
+      registry,
+      memory,
+      kb,
+      trace,
+      metrics,
+      silent = false,
+      systemText,
+      initialMessages = [],
+      autoRecall = true,
+      kbIndexEnabled = true,
+      maxModelCalls = null,
+      budget = null,
+      beforeTool = null,
+      afterTool = null,
+      logRequests = false,
+      seed = null,
+      world = null,
+      rng = null,
+      memoryMode = 'auto',
+      memoryInjection = 'system',
+      observers = {},
+      systemAppend = null,
+      deferResolver = null,
+      pricing = null,
+      captureState = null,
+      checkpointLimit = 32,
+    } = { ...flatInput, ...configGroup, ...depsGroup };
+
+    // 必需依赖：缺了要立刻报清楚，而不是在第一次调用时炸
+    const missing = Object.entries({ llm, registry, memory, kb, trace }).filter(([, value]) => !value).map(([key]) => key);
+    if (missing.length) {
+      throw new Error(`AgentSession 缺少必需依赖：${missing.join(', ')}（放在 deps 或扁平参数里都行）`);
+    }
+
+    // ---- 分组视图：config 可序列化，deps 是组件与回调 ----
+    this.config = {
+      silent: Boolean(silent),
+      systemText: systemText === undefined ? null : String(systemText),
+      systemAppend: systemAppend === undefined || systemAppend === null ? null : String(systemAppend),
+      autoRecall: autoRecall !== false && memoryMode !== 'manual' && memoryMode !== 'off',
+      kbIndexEnabled: kbIndexEnabled !== false,
+      maxModelCalls,
+      memoryMode,
+      memoryInjection,
+      logRequests: Boolean(logRequests),
+      seed: seed ?? null,
+      pricing: pricing ?? null,
+      checkpointLimit,
+    };
+    this.deps = {
+      llm,
+      registry,
+      memory,
+      kb,
+      trace,
+      metrics,
+      world,
+      rng,
+      beforeTool,
+      afterTool,
+      deferResolver,
+      observers,
+      captureState,
+      budget,
+    };
+
     this.cfg = cfg;
     this.llm = llm;
     this.registry = registry;
@@ -78,6 +135,7 @@ export class AgentSession {
     this.trace = trace;
     this.metrics = metrics ?? new Metrics();
     this.silent = silent;
+    this.rng = rng ?? null;
 
     // 输入控制：显式 system（'' 合法）+ 初始 messages（独立复制，不含 system）
     const incoming = Array.isArray(initialMessages) ? initialMessages : [];

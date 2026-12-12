@@ -1,15 +1,8 @@
 import path from 'node:path';
 import process from 'node:process';
 import readline from 'node:readline/promises';
-import { AgentSession } from './agent.mjs';
-import { loadConfig } from './config.mjs';
-import { KnowledgeBase } from './kb.mjs';
-import { createLlm } from './llm.mjs';
-import { MemoryStore } from './memory.mjs';
-import { Metrics } from './metrics.mjs';
+import { createHarness } from './sdk.mjs';
 import { preview } from './text.mjs';
-import { Trace, newRunId } from './trace.mjs';
-import { ToolRegistry } from './tools/registry.mjs';
 
 const HELP = `mini-harness —— 实验用多轮 agent harness
 
@@ -124,7 +117,8 @@ function printSessionStats(metrics, echo = console) {
   echo.log('');
 }
 
-async function runRepl({ session, registry, memory, kb, metrics, trace }) {
+async function runRepl(harness) {
+  const { session, registry, memory, kb, metrics, trace } = harness;
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
   // 逐行队列：管道输入时 readline 会一次性吐出所有行，
@@ -219,44 +213,28 @@ async function main() {
     return;
   }
 
-  const cfg = loadConfig({
-    root: args.root ?? undefined,
-    maxRounds: args.maxRounds ?? undefined,
-    maxModelCalls: args.maxModelCalls ?? undefined,
-    model: args.model ?? undefined,
-  });
+  const quiet = args.silent || args.json;
 
-  // 先建模型客户端：缺 key 时立刻失败，不留下空的轨迹文件
-  let llm;
+  // 装配只走 SDK 一条路径（issue #25）：CLI 不再自己建 Trace / Memory / Registry / Session，
+  // 否则 SDK 默认注入的 world 等组件在 CLI 里会缺席，两边行为慢慢分化。
+  let harness;
   try {
-    llm = createLlm(cfg);
+    harness = await createHarness({
+      root: args.root ?? undefined,
+      maxRounds: args.maxRounds ?? undefined,
+      maxModelCalls: args.maxModelCalls ?? undefined,
+      model: args.model ?? undefined,
+      silent: quiet,
+    });
   } catch (err) {
+    // 缺 key 等装配期错误：此时还不会有轨迹文件
     console.error(`[harness] ${err.message}`);
     process.exitCode = 1;
     return;
   }
 
-  const quiet = args.silent || args.json;
-  const trace = new Trace({ dir: cfg.paths.logs, runId: newRunId('run'), silent: quiet });
-  await trace.init();
-
-  const memory = await new MemoryStore({ dir: cfg.paths.memory }).load();
-  const kb = await new KnowledgeBase({ dir: cfg.paths.kb }).index();
-  const registry = new ToolRegistry({ cfg, memory, kb, trace });
-  await registry.load();
-
-  const metrics = new Metrics();
-  const session = new AgentSession({
-    cfg,
-    llm,
-    registry,
-    memory,
-    kb,
-    trace,
-    metrics,
-    silent: quiet,
-    maxModelCalls: cfg.maxModelCalls,
-  });
+  const { session, registry, memory, kb, trace } = harness;
+  const cfg = harness.config();
 
   if (!quiet) {
     console.log(
@@ -272,22 +250,22 @@ async function main() {
   }
 
   if (args.task && !args.repl) {
-    const answer = await session.run(args.task);
+    const answer = await harness.run(args.task);
 
     if (args.json) {
       console.log(JSON.stringify(session.lastRun, null, 2));
-      await trace.flush();
+      await harness.close();
       return;
     }
 
     console.log(`\nassistant> ${answer}`);
     printRunReport(session);
-    await trace.flush();
+    await harness.close();
     return;
   }
 
-  await runRepl({ session, registry, memory, kb, metrics, trace });
-  await trace.flush();
+  await runRepl(harness);
+  await harness.close();
 }
 
 main().catch(async (err) => {

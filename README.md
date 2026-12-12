@@ -35,17 +35,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.15.0`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.16.0`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 58 个（代码 18 + 库入口 1 + 配置/文档 10 + 测试 18 + 示例 7 + 工具与知识库样例 3） |
-| 行数 | 9905 行：代码+测试+示例 8880、文档 1025 |
+| 文件 | 60 个（代码 18 + 库入口 1 + 配置/文档 10 + 测试 20 + 示例 7 + 工具与知识库样例 3） |
+| 行数 | 10255 行：代码+测试+示例 9226、文档 1029 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 117 项（17 套），均无需 API key |
+| 自测项 | 127 项（19 套），均无需 API key |
 | 轨迹事件类型 | 21 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / (`compacted` / `audit_written` / `checkpoint` / `checkpoint_skipped` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -743,7 +743,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-17 套 / 117 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+19 套 / 127 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 `test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 

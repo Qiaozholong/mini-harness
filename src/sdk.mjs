@@ -169,6 +169,7 @@ export async function createHarness(options = {}) {
     logRequests,
     seed: rng.seed,
     world,
+    rng,
     memoryMode,
     memoryInjection,
     observers: observe,
@@ -267,6 +268,26 @@ export async function createHarness(options = {}) {
     stats() {
       return metrics.snapshot();
     },
+
+    /** 当前配置的只读副本（CLI 打印用；不要在外部改它） */
+    config() {
+      return {
+        model: cfg.model,
+        temperature: cfg.temperature,
+        maxRounds: cfg.maxRounds,
+        maxModelCalls: cfg.maxModelCalls,
+        memoryTopK: cfg.memoryTopK,
+        root,
+        paths: { ...cfg.paths },
+      };
+    },
+
+    // 下面四个是 SDK 装配出来的组件本体：CLI / 宿主直接复用，避免再装配一套（issue #25）。
+    // 它们是内部对象，改之前先确认不会绕过钩子、预算与轨迹。
+    registry,
+    memory,
+    kb,
+    metrics,
 
     /**
      * Token 与费用报告（整场实验累计）。
