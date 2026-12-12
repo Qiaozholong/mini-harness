@@ -35,18 +35,18 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.14.1`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.15.0`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 57 个（代码 18 + 库入口 1 + 配置/文档 10 + 测试 17 + 示例 7 + 工具与知识库样例 3） |
-| 行数 | 9454 行：代码+测试+示例 8451、文档 1003 |
+| 文件 | 58 个（代码 18 + 库入口 1 + 配置/文档 10 + 测试 18 + 示例 7 + 工具与知识库样例 3） |
+| 行数 | 9905 行：代码+测试+示例 8880、文档 1025 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 105 项（16 套），均无需 API key |
-| 轨迹事件类型 | 19 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / `compacted` / `audit_written` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
+| 自测项 | 117 项（17 套），均无需 API key |
+| 轨迹事件类型 | 21 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / (`compacted` / `audit_written` / `checkpoint` / `checkpoint_skipped` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
 
@@ -76,9 +76,11 @@
 | 批量汇总 | **已实测** | `examples/batch-ab.mjs`：配对样本、未触发干预样本单列、`trials.json` + `manifest.json` |
 | 执行前拦截 `beforeTool` | **已实测** | 策略验收 ①–⑥：veto 不产生副作用、rewrite 双 args、异常隔离、可复现 |
 | 快照 / 恢复 / 分叉 | **已实测** | 快照验收 ①–⑥：消息与随机流续点、记忆迁移、工具计数器断点、fork 截断 |
+| 轮次检查点分叉 | **已实测** | 状态一致性 ⑧–⑫：`fork({afterRound})` 用每轮检查点，跨 run 不夹带后续输入，缺检查点明确拒绝 |
 | `http` 真连模式 | **已实测** | 真连验收 ①–⑦：本地 node:http 上游，200/插值/body/500/超时/端口不通/纯文本 |
 | 世界与虚拟时钟 | **已实测** | 世界验收 ①–⑥：共享实例、观察/动作分离、虚拟与真实耗时分开、快照续时 |
 | 记忆模式与观察者 | **已实测** | 记忆验收 ①–⑥：auto/manual/off、user-prefix 注入、观察者只读且抛错不中断 |
+| 记忆模式随快照恢复 | **已实测** | 状态一致性 ①–⑤：off/manual/injection 往返一致；旧快照标 `derived`；显式参数优先 |
 | 模块工具每实例状态 `ctx.state` | **已实测** | 工具上下文验收 ①–②：同实例累积、跨实例隔离（对照 `globalThis` 会串） |
 | 业务失败表达 `__outcome` | **已实测** | 工具上下文验收 ③：提取为 `outcome`、`ok=false`、标记从回灌内容剥离 |
 | 加载失败可见 | **已实测** | 工具上下文验收 ④–⑤：白名单报错带原因、`silent:false` 打印清单 |
@@ -129,6 +131,7 @@
 16. **定时器回调不随快照恢复**：`world.at/every` 注册的回调是函数，恢复快照后需重新注册；`timerRuns` 历史会保留。回调必须同步，异步逻辑要自己拆到 run 之间。
 17. **审计文件不轮转**：`audit/<runId>.jsonl` 只增不清理，长跑实验要自己归档或删。
 18. **Perennial 只做了离线联调**：适配器用假 transport 验证过链路，真实模型侧尚未跑。
+**分叉依赖检查点**：`fork({afterRound})` 读的是每轮结束时的检查点，只在 `run()` 内记录（上限 `checkpointLimit`，默认 32，超出丢最旧的）；`reset()` 会清空。没有该轮检查点会直接报错，不会退化成截断消息。
 
 ### 未做 / 下一步
 
@@ -740,7 +743,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-16 套 / 105 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+17 套 / 117 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 `test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 

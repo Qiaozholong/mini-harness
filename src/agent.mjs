@@ -67,6 +67,8 @@ export class AgentSession {
     systemAppend = null,
     deferResolver = null,
     pricing = null,
+    captureState = null,
+    checkpointLimit = 32,
   }) {
     this.cfg = cfg;
     this.llm = llm;
@@ -107,6 +109,14 @@ export class AgentSession {
     // 自定义单价（覆盖 src/cost.mjs 的官方刊例价）
     this.pricing = pricing ?? null;
 
+    // 每轮结束的检查点（fork 用它定位，避免「截断消息 + 套用最新状态」的错位）
+    this.captureState = typeof captureState === 'function' ? captureState : null;
+    this.checkpointLimit = Number.isFinite(Number(checkpointLimit)) && Number(checkpointLimit) > 0 ? Math.floor(Number(checkpointLimit)) : 32;
+    this.checkpoints = [];
+    // 跨 run 的轮次编号：fork({afterRound}) 用的是「第 n 个完整轮次」，不随 run 重置
+    this.runNumber = 0;
+    this.completedRounds = 0;
+
     // 整场实验共享的模型调用预算
     const limit = Number(maxModelCalls);
     this.maxModelCalls = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : null;
@@ -127,8 +137,70 @@ export class AgentSession {
   }
 
   // ---- 预算：支持跨实例共享的计数器（budgetRef） ----
-  #budgetLimit() {
-    if (this.budgetRef) {
+  /**
+   * 对外统一的预算口径：执行判断、h.budget() 与导出都读这里，
+   * 避免「共享预算下 result.budget 有额度、h.budget() 显示无限额」。
+   */
+  budgetInfo() {
+    const limit = this.#budgetLimit();
+    const used = this.#budgetUsed();
+    return {
+      limit,
+      used,
+      remaining: limit === null ? null : Math.max(0, limit - used),
+      halted: this.halted,
+      shared: Boolean(this.budgetRef),
+      localUsed: this.modelCalls,
+    };
+  }
+
+  /** 每轮结束时记一个检查点；轮次编号跨 run 连续，超出上限丢最旧的 */
+  #recordCheckpoint(runRound) {
+    if (!this.captureState) return null;
+    const local = Number(runRound);
+    if (!Number.isFinite(local) || local <= 0) return null;
+
+    let snapshot;
+    try {
+      snapshot = this.captureState();
+      validateMessages(snapshot.session.messages);
+    } catch (err) {
+      this.trace.event('checkpoint_skipped', { run: this.runNumber, runRound: local, reason: String(err?.message ?? err) });
+      return null;
+    }
+
+    this.completedRounds += 1;
+    const entry = {
+      round: this.completedRounds, // 全局编号，fork 用它
+      runNumber: this.runNumber,
+      runRound: local, // 本次 run 内的轮次
+      at: Date.now(),
+      messages: snapshot.session.messages.length,
+      snapshot,
+    };
+    this.checkpoints.push(entry);
+    while (this.checkpoints.length > this.checkpointLimit) this.checkpoints.shift();
+    this.trace.event('checkpoint', {
+      round: entry.round,
+      run: entry.runNumber,
+      runRound: local,
+      messages: entry.messages,
+    });
+    return entry;
+  }
+
+  /** 取某一轮的检查点（没有则返回 null） */
+  checkpointAt(round) {
+    const value = Number(round);
+    return this.checkpoints.find((item) => item.round === value) ?? null;
+  }
+
+  /** 已记录检查点的轮次 */
+  checkpointRounds() {
+    return this.checkpoints.map((item) => item.round);
+  }
+
+  #budgetLimit() {    if (this.budgetRef) {
       const shared = Number(this.budgetRef.limit);
       if (Number.isFinite(shared) && shared > 0) return Math.floor(shared);
     }
@@ -230,10 +302,15 @@ export class AgentSession {
     this.lastRun = null;
     this.modelCalls = 0;
     this.halted = false;
+    // 检查点与全局轮次编号一起清空：reset 之后旧的轮次不再可 fork
+    this.checkpoints = [];
+    this.runNumber = 0;
+    this.completedRounds = 0;
   }
 
   async run(userInput) {
     const startedAt = Date.now();
+    this.runNumber += 1;
 
     if (this.halted) {
       const text = `[harness] 本次实验的模型调用预算已耗尽（上限 ${this.maxModelCalls} 次），不再发出新请求。`;
@@ -372,6 +449,9 @@ export class AgentSession {
     let assistantAdded = false;
 
     for (let round = 1; round <= this.cfg.maxRounds; round += 1) {
+      // 上一轮已经完整落地（工具结果都回填了），在这里记检查点
+      if (round > 1) this.#recordCheckpoint(round - 1);
+
       // 预算检查：不再发请求，保留部分结果
       if (this.#budgetLimit() !== null && this.#budgetUsed() >= this.#budgetLimit()) {
         this.halted = true;
@@ -459,6 +539,8 @@ export class AgentSession {
       });
 
       if (!calls.length) {
+        // 纯文本收尾：这一轮也算完整的一轮
+        this.#recordCheckpoint(round);
         const durationMs = Date.now() - startedAt;
         this.trace.event('run_end', {
           status: 'done',
@@ -704,6 +786,9 @@ export class AgentSession {
         );
       }
     }
+
+    // 轮次用尽：最后一轮的工具结果已回填，记一个检查点
+    this.#recordCheckpoint(this.cfg.maxRounds);
 
     const durationMs = Date.now() - startedAt;
     this.trace.event('max_rounds', { maxRounds: this.cfg.maxRounds });
