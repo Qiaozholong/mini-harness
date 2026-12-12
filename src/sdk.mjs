@@ -11,7 +11,6 @@ import {
   SNAPSHOT_KIND,
   SNAPSHOT_VERSION,
   captureSnapshot,
-  truncateAfterRound,
   validateMessages,
 } from './snapshot.mjs';
 import { Trace, newRunId } from './trace.mjs';
@@ -45,6 +44,7 @@ export async function createHarness(options = {}) {
 
   // 恢复快照时：快照里的配置作为默认值，显式传入的选项优先
   const restoreCfg = restore?.config ?? {};
+  const restoring = Boolean(restore);
   const pick = (key, restored, fallback) =>
     options[key] !== undefined ? options[key] : restored === undefined || restored === null ? fallback : restored;
 
@@ -77,10 +77,22 @@ export async function createHarness(options = {}) {
   const world = options.world ?? createWorld({ label: runPrefix });
 
   // ---- D：记忆模式、注入位置、只读观察者 ----
-  const memoryMode = ['auto', 'manual', 'off'].includes(options.memoryMode) ? options.memoryMode : 'auto';
-  const memoryInjection = ['system', 'user-prefix', 'none'].includes(options.memoryInjection)
+  // 恢复优先级：显式参数 > 快照记录 > 旧快照派生 > 默认。
+  // 旧快照只存了 autoRecall，无法区分 manual 与 off，派生结果会标 memorySource='derived'。
+  const explicitMode = ['auto', 'manual', 'off'].includes(options.memoryMode) ? options.memoryMode : null;
+  const snapshotMode = ['auto', 'manual', 'off'].includes(restoreCfg.memoryMode) ? restoreCfg.memoryMode : null;
+  const derivedMode = restoreCfg.autoRecall === false ? 'manual' : 'auto';
+  const memoryMode = explicitMode ?? snapshotMode ?? (restoring ? derivedMode : 'auto');
+  const memorySource = explicitMode ? 'explicit' : snapshotMode ? 'snapshot' : restoring ? 'derived' : 'default';
+
+  const explicitInjection = ['system', 'user-prefix', 'none'].includes(options.memoryInjection)
     ? options.memoryInjection
-    : 'system';
+    : null;
+  const snapshotInjection = ['system', 'user-prefix', 'none'].includes(restoreCfg.memoryInjection)
+    ? restoreCfg.memoryInjection
+    : null;
+  const memoryInjection = explicitInjection ?? snapshotInjection ?? 'system';
+  const injectionSource = explicitInjection ? 'explicit' : snapshotInjection ? 'snapshot' : restoring ? 'derived' : 'default';
   const observe = options.observe && typeof options.observe === 'object' ? options.observe : {};
 
   const cfg = loadConfig({ root, model, maxRounds, memoryTopK, temperature, maxModelCalls, apiKey });
@@ -137,6 +149,7 @@ export async function createHarness(options = {}) {
   }
 
   const metrics = new Metrics();
+  const checkpointLimit = options.checkpointLimit ?? 32;
   const session = new AgentSession({
     cfg,
     llm,
@@ -163,6 +176,10 @@ export async function createHarness(options = {}) {
     deferResolver,
     pricing,
     budget,
+    // 每轮结束的检查点：由 sdk 提供完整状态抓取（含记忆/世界/随机源/指标），
+    // 这样 fork 才能定位到「那一轮结束时」而不是「现在」。
+    captureState: () => captureSnapshot({ cfg, session, metrics, memory, registry, rng, world }),
+    checkpointLimit,
   });
 
   // ---- 从快照恢复 ----
@@ -199,6 +216,11 @@ export async function createHarness(options = {}) {
       messages: session.messages.length,
       memory: memory.size,
       modelCalls: session.modelCalls,
+      // 记忆模式与注入位置从哪来：explicit / snapshot / derived（旧快照无法区分时）
+      memoryMode,
+      memoryInjection,
+      memoryModeSource: memorySource,
+      memoryInjectionSource: injectionSource,
       notRestorable: restore.notRestorable ?? [...NOT_RESTORABLE],
     };
   }
@@ -263,13 +285,8 @@ export async function createHarness(options = {}) {
 
     /** 模型调用预算状态 */
     budget() {
-      const limit = session.maxModelCalls;
-      return {
-        limit,
-        used: session.modelCalls,
-        remaining: limit === null ? null : Math.max(0, limit - session.modelCalls),
-        halted: session.halted,
-      };
+      // 与执行判断、result.budget 同源（共享预算下尤其重要，issue #23）
+      return session.budgetInfo();
     },
 
     /** 暴露给模型的工具定义（只有 name / description / parameters） */
@@ -326,10 +343,22 @@ export async function createHarness(options = {}) {
      * 承接方式：`createHarness({ root: 新目录, restore: 分叉快照, beforeTool/afterTool: 新钩子 })`
      */
     fork({ afterRound } = {}) {
-      const snap = captureSnapshot({ cfg, session, metrics, memory, registry, rng, world });
-      const messages = truncateAfterRound(snap.session.messages, afterRound);
-      validateMessages(messages);
-      return { ...snap, session: { ...snap.session, messages }, forkedAfterRound: Number(afterRound) || null };
+      const round = Number(afterRound);
+      const checkpoint = session.checkpointAt(round);
+      if (!checkpoint) {
+        const available = session.checkpointRounds();
+        throw new Error(
+          `没有第 ${round} 轮的检查点，无法分叉（不会退化成只截断消息）。` +
+            `可用轮次：${available.length ? available.join(', ') : '（还没有检查点，先至少跑完一轮）'}`,
+        );
+      }
+      const snapshot = structuredClone(checkpoint.snapshot);
+      return {
+        ...snapshot,
+        session: { ...snapshot.session, messages: snapshot.session.messages },
+        forkedAfterRound: round,
+        forkedAt: checkpoint.at,
+      };
     },
 
     /** 本实例是否来自快照（null 表示从零开始） */
