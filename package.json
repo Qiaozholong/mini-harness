@@ -1,6 +1,6 @@
 {
   "name": "mini-harness",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "private": true,
   "license": "MIT",
   "description": "实验用最小 agent harness：多轮工具循环 + 记忆 + 知识库 + 黑盒自定义工具 + 出口指标 + A/B 与批量干预实验",
@@ -20,6 +20,7 @@
     "accept": "node test/ab-acceptance.mjs",
     "batch": "node examples/batch-ab.mjs",
     "ab": "node examples/temperature-ab.mjs",
-    "world": "node examples/greenhouse-world.mjs"
+    "world": "node examples/greenhouse-world.mjs",
+    "check:docs": "node scripts/check-docs.mjs"
   }
 }

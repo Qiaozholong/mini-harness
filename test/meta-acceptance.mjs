@@ -75,6 +75,43 @@ try {
     assert.equal(stated, counted, `合计写 ${stated}，表内逐项相加 ${counted}`);
     return `${listed.length} 套 / 合计 ${counted} 项，文档与文件一致`;
   });
+
+  // ---------- ④ 版本号三处一致（便宜、必须常驻） ----------
+  await check('④ package.json / README 顶部 / CHANGELOG 末行的版本号一致', async () => {
+    const pkg = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8'));
+    const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+    const changelog = await fs.readFile(path.join(ROOT, 'docs', 'CHANGELOG.md'), 'utf8');
+
+    const readmeVersion = (readme.match(/版本 `(\d+\.\d+\.\d+)`/) ?? [])[1];
+    const changelogVersions = [...changelog.matchAll(/^\| `(\d+\.\d+\.\d+)` \|/gm)].map((match) => match[1]);
+
+    assert.equal(readmeVersion, pkg.version, `README 顶部写 ${readmeVersion}，package.json 是 ${pkg.version}`);
+    assert.equal(
+      changelogVersions.at(-1),
+      pkg.version,
+      `CHANGELOG 最后一个版本是 ${changelogVersions.at(-1)}，package.json 是 ${pkg.version}`,
+    );
+    return `${pkg.version}（三处一致）`;
+  });
+
+  // ---------- ⑤ README 的自测项数字与验收表一致（便宜、必须常驻） ----------
+  await check('⑤ README 规模表与覆盖段的「N 项 / M 套」和验收表一致', async () => {
+    const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+    const doc = await fs.readFile(path.join(ROOT, 'docs', 'ACCEPTANCE.md'), 'utf8');
+
+    const scale = readme.match(/自测项 \| (\d+) 项（(\d+) 套）/);
+    const section = readme.match(/(\d+) 套 \/ (\d+) 项，\*\*全部离线/);
+    const total = Number((doc.match(/合计 \*\*(\d+) 项\*\*/) ?? [])[1]);
+    const suites = [...doc.matchAll(/^\| `[a-z0-9-]+\.mjs` \|/gm)].length;
+
+    assert.ok(scale, 'README 规模表里找不到「自测项」行');
+    assert.ok(section, 'README 覆盖段里找不到「N 套 / M 项」');
+    assert.equal(Number(scale[1]), total, `规模表写 ${scale[1]} 项，验收表是 ${total} 项`);
+    assert.equal(Number(scale[2]), suites, `规模表写 ${scale[2]} 套，验收表是 ${suites} 套`);
+    assert.equal(Number(section[1]), suites, `覆盖段写 ${section[1]} 套，验收表是 ${suites} 套`);
+    assert.equal(Number(section[2]), total, `覆盖段写 ${section[2]} 项，验收表是 ${total} 项`);
+    return `${total} 项 / ${suites} 套，README 四处数字一致`;
+  });
 } finally {
   const failures = results.filter((item) => !item.ok).length;
   console.log('');

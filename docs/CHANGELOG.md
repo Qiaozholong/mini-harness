@@ -23,6 +23,7 @@
 | `0.14.1` | 文档一致性修复（无代码改动）：README 顶部版本号从 0.9.0 更正为 0.14.1；ROADMAP 第二节从「四项缺口待做」改为已完成并补 0.13/0.14 记录；CHANGELOG 补 0.13.0/0.14.0 两行；README「已知限制」由 14 条更新到 18 条（预算不含费用、`ctx.state`、`compact` 语义边界、定时器不可恢复、审计不轮转、Perennial 仅离线联调），「未做 / 下一步」按当前状态重写；清理误入库的 3 个 `.tmp-pr-*.mjs`，`.gitignore` 增加 `.tmp*` / `tmp/` / `audit/` |
 | `0.15.0` | 修 issue #21 / #22 / #23：`fork({afterRound})` 改用**每轮检查点**（跨 run 连续编号，缺检查点明确报错，不再「截断消息 + 套用最新状态」）；快照记录 `memoryMode` / `memoryInjection`，恢复优先「显式 > 快照 > 派生」，旧快照派生结果标 `*Source: derived`；`h.budget()` / `result.budget` / `export()` 统一读 `session.budgetInfo()`；新增 `checkpoint` / `checkpoint_skipped` 轨迹事件；验收 `state-integrity-acceptance.mjs`（12 项）；自测共 117 项 |
 | `0.16.0` | 结构性重构（行为不变）：CLI（`src/index.mjs`）改为走 `createHarness`，不再自建 Trace/Memory/Registry/Metrics/Session，SDK 顺带暴露 `config()` 与 `registry`/`memory`/`kb`/`metrics` 供 CLI 复用（#25）；`AgentSession` 支持 `{ config, deps }` 分组构造，扁平写法保持兼容，缺依赖时点名报错（#24）；验收 `cli-assembly-acceptance.mjs`（5 项）+ `session-shape-acceptance.mjs`（5 项）；自测共 127 项 |
+| `0.16.1` | 文档一致性检查分两档：`meta-acceptance` 增加「版本号三处一致」与「README 数字与验收表一致」（常驻 `npm test`，毫秒级）；新增 `scripts/check-docs.mjs`（`npm run check:docs`，发版前手动跑，覆盖规模数字、事件数量、目录树、示例索引、链接、「已知限制」机检项，并真跑一遍核项数）；自测共 129 项 |
 
 ## 重新验证
 

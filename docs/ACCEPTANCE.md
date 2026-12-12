@@ -24,9 +24,9 @@
 | `state-integrity-acceptance.mjs` | 12 | 否 | #22 记忆 off/manual/injection 随快照恢复 + 旧快照标 derived + 显式优先；#23 共享预算三处一致 + 耗尽后不再发请求；#21 检查点分叉不带后续轮次/跨 run 不泄漏/缺检查点报错/深拷贝隔离/max_rounds 也留点 |
 | `cli-assembly-acceptance.mjs` | 5 | 否 | CLI 不再自建组件 / SDK 暴露 CLI 所需访问器 / SDK 自带 world 且工具能拿到 / --help 不落轨迹 / 缺 key 退出码 1 且不留空轨迹 |
 | `session-shape-acceptance.mjs` | 5 | 否 | 扁平形状仍可用且带 config·deps 视图 / 分组形状跑完一轮 / 分组 config 真的生效 / 回调与共享预算引用保留 / 缺依赖报错点名 |
-| `meta-acceptance.mjs` | 3 | 否 | 测试文件不含真实模型调用 / 每个测试都注入假 transport / 本文档套件表与实际文件一致 |
+| `meta-acceptance.mjs` | 5 | 否 | 测试不指向真实端点 / 用 createHarness·createLlm 必须注入假 transport / 文档套件表与实际文件一致 / 版本号三处一致 / README 数字与验收表一致 |
 
-合计 **127 项**。跑全部：`npm test`。
+合计 **129 项**。跑全部：`npm test`。
 
 ## 惯例
 
