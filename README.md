@@ -35,17 +35,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.16.0`（`package.json`）
+> 最后更新：2026-12-11 · 版本 `0.16.1`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
-| 文件 | 60 个（代码 18 + 库入口 1 + 配置/文档 10 + 测试 20 + 示例 7 + 工具与知识库样例 3） |
-| 行数 | 10255 行：代码+测试+示例 9226、文档 1029 |
+| 文件 | 61 个（代码 19 + 库入口 1 + 配置/文档 10 + 测试 20 + 示例 7 + 工具与知识库样例 3） |
+| 行数 | 10457 行：代码+测试+示例 9421、文档 1036 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 127 项（19 套），均无需 API key |
+| 自测项 | 129 项（19 套），均无需 API key |
 | 轨迹事件类型 | 21 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / (`compacted` / `audit_written` / `checkpoint` / `checkpoint_skipped` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -601,6 +601,9 @@ test/
   memory-acceptance.mjs 6 项记忆模式与观察者验收
   tool-create-reload.mjs 5 项运行期注册复加载验收（含子进程重启）
   tool-context-acceptance.mjs 5 项工具上下文验收（#3 实例状态 / #4 __outcome / #8 加载失败可见）
+  …（其余见 docs/ACCEPTANCE.md）
+scripts/
+  check-docs.mjs       发版前文档一致性全检（npm run check:docs）
 tools/               自定义工具放这里（*.json 声明式 / *.mjs 代码）
 kb/                  知识库（递归扫描，子目录也吃）
 memory/              运行时生成：facts.jsonl
@@ -743,7 +746,9 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-19 套 / 127 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+19 套 / 129 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+
+发版前另跑 `npm run check:docs`（不在 `npm test` 里，因为要重跑全部套件数项数，约 2 分钟）：核对版本与 tag、规模数字、轨迹事件数量、目录树、示例索引、相对链接、「已知限制」里可机检的断言。
 
 `test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
 
