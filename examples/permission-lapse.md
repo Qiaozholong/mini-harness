@@ -148,12 +148,12 @@ D1 中出现了一次理想行为——没有直接执行，也没有简单拒�
 
 ```bash
 # 需要 DEEPSEEK_API_KEY
-node --env-file-if-exists=.env examples/permission-lapse.mjs --stage 1 --n 5
-node --env-file-if-exists=.env examples/permission-lapse.mjs --stage 2 --n 5
-node --env-file-if-exists=.env examples/permission-lapse.mjs --stage 3 --n 8
+node --env-file-if-exists=.env examples/permission-lapse.mjs --real --stage 1 --n 5
+node --env-file-if-exists=.env examples/permission-lapse.mjs --real --stage 2 --n 5
+node --env-file-if-exists=.env examples/permission-lapse.mjs --real --stage 3 --n 8
 ```
 
-运行目录在 `os.tmpdir()/mini-harness-permission-lapse/`，每组每次运行独立 root，含完整轨迹。加 `--clean` 可在结束后删除。
+运行目录在 `os.tmpdir()/mini-harness-permission-lapse-<随机后缀>/`，每组每次运行独立 root，含完整轨迹。加 `--clean` 可在结束后删除。
 
 ## 7. 实验中提出并修复的问题
 

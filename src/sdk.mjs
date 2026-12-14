@@ -62,7 +62,7 @@ export async function createHarness(options = {}) {
   const disableBuiltins =
     options.disableBuiltins !== undefined ? options.disableBuiltins : Boolean(restoreCfg.disableBuiltins);
   const disableMemoryRecall =
-    options.disableMemoryRecall !== undefined ? options.disableMemoryRecall : restoreCfg.autoRecall === false;
+    options.disableMemoryRecall ?? (options.memoryMode !== 'auto' && restoreCfg.autoRecall === false);
   const disableKbIndex =
     options.disableKbIndex !== undefined ? options.disableKbIndex : restoreCfg.kbIndexEnabled === false;
   const beforeTool = options.beforeTool ?? null;
@@ -70,7 +70,10 @@ export async function createHarness(options = {}) {
   const deferResolver = options.deferResolver ?? null;
   const pricing = options.pricing ?? null;
   // 跨实例共享预算：{ used, limit } 对象，多个 harness 共用一份计数
-  const budget = options.budget ?? null;
+  // 快照保存的是额度与用量，不与原实例共享引用；显式指定预算时按新配置执行。
+  const budget = options.budget === undefined && options.maxModelCalls === undefined
+    ? structuredClone(restore?.session?.sharedBudget ?? null)
+    : options.budget ?? null;
   const logRequests = options.logRequests === true;
 
   // ---- B：世界与虚拟时钟（每实例一份，工具通过 ctx.world 拿到同一个） ----
@@ -81,7 +84,8 @@ export async function createHarness(options = {}) {
   // 旧快照只存了 autoRecall，无法区分 manual 与 off，派生结果会标 memorySource='derived'。
   const explicitMode = ['auto', 'manual', 'off'].includes(options.memoryMode) ? options.memoryMode : null;
   const snapshotMode = ['auto', 'manual', 'off'].includes(restoreCfg.memoryMode) ? restoreCfg.memoryMode : null;
-  const derivedMode = restoreCfg.autoRecall === false ? 'manual' : 'auto';
+  // 无法区分旧版 manual / off 时，避免在恢复过程中重新授权记忆工具。
+  const derivedMode = restoreCfg.autoRecall !== false ? 'auto' : restoreCfg.memoryToolsEnabled ? 'manual' : 'off';
   const memoryMode = explicitMode ?? snapshotMode ?? (restoring ? derivedMode : 'auto');
   const memorySource = explicitMode ? 'explicit' : snapshotMode ? 'snapshot' : restoring ? 'derived' : 'default';
 
@@ -151,36 +155,19 @@ export async function createHarness(options = {}) {
   const metrics = new Metrics();
   const checkpointLimit = options.checkpointLimit ?? 32;
   const session = new AgentSession({
-    cfg,
-    llm,
-    registry,
-    memory,
-    kb,
-    trace,
-    metrics,
-    silent,
-    systemText: system,
-    initialMessages: Array.isArray(messages) ? messages : [],
-    autoRecall: !disableMemoryRecall,
-    kbIndexEnabled: !disableKbIndex,
-    maxModelCalls: cfg.maxModelCalls,
-    beforeTool,
-    afterTool,
-    logRequests,
-    seed: rng.seed,
-    world,
-    rng,
-    memoryMode,
-    memoryInjection,
-    observers: observe,
-    systemAppend,
-    deferResolver,
-    pricing,
-    budget,
-    // 每轮结束的检查点：由 sdk 提供完整状态抓取（含记忆/世界/随机源/指标），
-    // 这样 fork 才能定位到「那一轮结束时」而不是「现在」。
-    captureState: () => captureSnapshot({ cfg, session, metrics, memory, registry, rng, world }),
-    checkpointLimit,
+    config: {
+      silent, systemText: system, systemAppend,
+      initialMessages: Array.isArray(messages) ? messages : [],
+      autoRecall: !disableMemoryRecall,
+      kbIndexEnabled: !disableKbIndex,
+      maxModelCalls: cfg.maxModelCalls,
+      logRequests, seed: rng.seed, memoryMode, memoryInjection, pricing, checkpointLimit,
+    },
+    deps: {
+      cfg, llm, registry, memory, kb, trace, metrics, world, rng, budget,
+      beforeTool, afterTool, deferResolver, observers: observe,
+      captureState: () => captureSnapshot({ cfg, session, metrics, memory, registry, rng, world }),
+    },
   });
 
   // ---- 从快照恢复 ----
@@ -194,9 +181,16 @@ export async function createHarness(options = {}) {
     // 消息编辑（导出→改→导入）最容易破坏调用/结果配对，恢复前强制校验
     const historySource = options.messages ?? restore.session?.messages ?? [];
     validateMessages(historySource);
-    session.messages = structuredClone(historySource);
+    const history = structuredClone(historySource);
+    // 使用构造器已经合成的首条消息，避免重复追加或覆盖非 system 的首条历史。
+    if (history[0]?.role !== 'system') history.unshift(session.messages[0]);
+    else if (options.system !== undefined || options.systemAppend !== undefined) history[0] = session.messages[0];
+    session.messages = history;
     session.modelCalls = Number(restore.session?.modelCalls) || 0;
-    session.halted = Boolean(restore.session?.halted);
+    // 旧版可能只留下 halted，无法根据本地计数还原已耗尽的共享预算。
+    if (restore.session?.halted && !session.halted && options.budget === undefined && options.maxModelCalls === undefined) {
+      throw new Error('旧快照标记预算已耗尽，但缺少对应额度。请显式提供 budget 或 maxModelCalls。');
+    }
 
     if (restore.rng) rng.setState(restore.rng);
 
@@ -206,6 +200,9 @@ export async function createHarness(options = {}) {
     if (restore.metrics) metrics.load(restore.metrics);
     if (restore.virtualTime) world.restore(restore.virtualTime);
 
+    for (const [name, state] of Object.entries(restore.tools?.instanceState ?? {})) {
+      registry.instanceState.set(name, structuredClone(state));
+    }
     for (const [name, used] of Object.entries(restore.tools?.sequenceCounters ?? {})) {
       const spec = registry.blackboxes.get(name);
       if (spec) spec.__seq = Number(used) || 0;
@@ -294,10 +291,12 @@ export async function createHarness(options = {}) {
      * @param {{at?: Date, tier?: 'peak'|'offPeak', pricing?: object, holidays?: string[]}} [options]
      */
     cost(options = {}) {
+      const historical = [options.at, options.tier, options.pricing, options.holidays].every(value => value == null);
       return summarizeCost(
         metrics.usageByModel().map((entry) => ({
           model: entry.model,
           calls: entry.calls,
+          recorded: historical ? entry : null,
           usage: { prompt: entry.prompt, completion: entry.completion, cached: entry.cached },
         })),
         { at: options.at ?? new Date(), tier: options.tier, pricing: options.pricing ?? pricing, holidays: options.holidays },

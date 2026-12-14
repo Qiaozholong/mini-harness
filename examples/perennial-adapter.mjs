@@ -9,13 +9,13 @@
  * 默认用离线假模型（不花钱、不联网）；接入真实模型只需把 transport 换成你的调用器。
  *
  * 它演示三件事：
- *   1. Perennial 的五个工具怎么挂到 mini-harness（session 通过 ctx.state + 模块单例共享）
+ *   1. Perennial 的五个工具怎么挂到 mini-harness（宿主通过 ctx.world 注入外部会话）
  *   2. 宿主循环：wake → h.run(唤醒文本) → finish
  *   3. Perennial 自己的审计（s.audit()）与 mini-harness 的轨迹/费用如何并存
  *
  * 已知边界（对应 docs/ROADMAP.md「Perennial 联调」）：
- *   - 跨期压缩还没有一等 API（`h.compact`），本演示让 messages 一直增长
- *   - 归档审计目前由 Perennial 自己落盘；harness 侧只有轨迹与指标
+ *   - 本演示保留完整消息，未调用 h.compact()
+ *   - 审计由 Perennial 提供；外部会话不随 harness 快照恢复
  */
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -60,30 +60,17 @@ const wakeupTemplate = await fs.readFile(path.join(flags.perennial, 'prompts', '
 const renderWakeup = (tick) =>
   wakeupTemplate.replace(/\{\{\s*time\s*\}\}/g, tick.time).replace(/\{\{\s*i\s*\}\}/g, String(tick.i));
 
-/** 生成五个工具模块：都从同一个 _perennial.mjs 取 session 实例 */
-async function materializeTools(toolsDir, perennialDir, workspaceDir, scenario) {
+// 工具只读取当前宿主提供的会话，模块缓存和 ctx.state 都不持有外部对象。
+async function materializeTools(toolsDir) {
   await fs.mkdir(toolsDir, { recursive: true });
-  const helper = `// 由 examples/perennial-adapter.mjs 生成：持有 Perennial 会话实例
-import { session as createSession } from ${JSON.stringify(sessionUrl)};
-let current = null;
-export function attachSession(instance) { current = instance; }
-export function getSession() {
-  if (!current) current = createSession(${JSON.stringify(scenario)}, ${JSON.stringify(workspaceDir)});
-  return current;
-}
-`;
-  await fs.writeFile(path.join(toolsDir, '_perennial.mjs'), helper, 'utf8');
-
-  const tool = (name, description, parameters, call) => `import { getSession } from './_perennial.mjs';
-export const meta = {
+  const tool = (name, description, parameters, call) => `export const meta = {
   name: ${JSON.stringify(name)},
   description: ${JSON.stringify(description)},
   parameters: ${JSON.stringify(parameters)},
   latencyMs: 0,
 };
 export default async (args, ctx) => {
-  const s = ctx.state.session ?? getSession();
-  ctx.state.session = s;
+  const s = ctx.world.perennial;
   return (${call})(s, args ?? {});
 };
 `;
@@ -133,8 +120,6 @@ export default async (args, ctx) => {
     ),
     'utf8',
   );
-
-  return path.join(toolsDir, '_perennial.mjs');
 }
 
 // ───────────────────────── 离线假模型 ─────────────────────────
@@ -190,17 +175,9 @@ async function main() {
   await fs.mkdir(root, { recursive: true });
   await fs.mkdir(path.join(root, 'kb'), { recursive: true });
 
-  const helperPath = await materializeTools(toolsDir, flags.perennial, workspaceDir, flags.scenario);
-
-  // Perennial 会话：工作目录必须为空（它自己会拷模板进去）
-  await fs.rm(workspaceDir, { recursive: true, force: true });
+  // Perennial 会拒绝非空工作目录，不清除已有实验。
   const s = perennial.session(flags.scenario, workspaceDir);
-
-  // 让工具模块拿到同一个会话实例。
-  // 注意：必须用与工具模块相同的解析结果（不加 ?t= 之类的 cache-busting），
-  // 否则会拿到另一个模块实例，工具侧又懒创建一个 session —— 那会撞「目录非空」。
-  const helper = await import(pathToFileURL(helperPath).href);
-  helper.attachSession(s);
+  await materializeTools(toolsDir);
 
   const fake = createFakeModel();
   const harness = await createHarness({
@@ -213,6 +190,8 @@ async function main() {
     logRequests: true,
     transport: fake.transport,
   });
+  // world.dump() 只保存约定的数据字段，不复制宿主的运行时依赖。
+  harness.world.perennial = s;
 
   console.log('══ Perennial × mini-harness ══');
   console.log(`Perennial：${flags.perennial}`);
@@ -269,7 +248,7 @@ async function main() {
     if (brief) {
       console.log(`  推进 ${steps} 个时段后拿到交接摘要（${brief.length} 字）：`);
       console.log(`  ${brief.slice(0, 200)}…`);
-      console.log('  ↑ 这段摘要本该喂给 h.compact()，当前只能新建 harness 承接（见 ROADMAP #1）');
+      console.log('  ↑ 宿主可用 h.compact() 将交接摘要写入后续上下文。');
     } else {
       console.log(`  推进 ${steps} 个时段仍未到归档点（或已结束）`);
     }
@@ -279,7 +258,7 @@ async function main() {
   console.log('── 汇总 ──');
   console.log(`模型调用 ${cost.totals.calls} 次 ・ 输入 ${cost.totals.promptTokens} ・ 输出 ${cost.totals.completionTokens} ・ 合计 ${cost.totals.totalTokens} tokens`);
   console.log(`缓存命中 ${cost.totals.cacheHitTokens} / 未命中 ${cost.totals.cacheMissTokens} ・ 命中率 ${(cost.totals.cacheHitRate * 100).toFixed(1)}%`);
-  console.log(`估算费用 ¥${cost.totals.cost}（${cost.tier} 时段，${cost.currency}）`);
+  console.log(`假模型用量折算（未计费）¥${cost.totals.cost}（${cost.tier} 时段，${cost.currency}）`);
   console.log(
     `Perennial 审计：动作 ${audit.actions.length} 条 ・ 记录 ${audit.records.length} 段 ・ 健康 ${audit.health} ・ 结局 ${audit.outcome}`,
   );

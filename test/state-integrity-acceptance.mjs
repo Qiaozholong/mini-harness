@@ -104,7 +104,7 @@ try {
     const src = await createHarness({ root: await mkRoot('m-old'), silent: true, memoryMode: 'manual', transport: async () => answer('ok') });
     await src.run('x');
     const old = src.snapshot();
-    delete old.config.memoryMode; // 模拟 v0.14 及以前的快照
+    delete old.config.memoryMode; // 保留能力标记时仍能识别 manual
     delete old.config.memoryInjection;
 
     const dst = await createHarness({ root: await mkRoot('m-old-dst'), silent: true, restore: old, transport: async () => answer('ok') });
@@ -114,12 +114,17 @@ try {
     assert.equal(dst.restored.memoryInjectionSource, 'derived');
     await src.close();
     await dst.close();
-    return '旧快照 → manual + derived 标记';
+    delete old.config.memoryToolsEnabled;
+    const legacy = await createHarness({ root: await mkRoot('legacy'), restore: old, transport: async () => answer('ok') });
+    assert.equal(legacy.session.memoryMode, 'off');
+    assert.equal(legacy.toolNames().includes('memory_search'), false);
+    await legacy.close();
+    return '有明确能力标记时恢复 manual，无法区分时关闭记忆工具';
   });
 
   await check('#22 显式参数优先于快照记录', async () => {
     const src = await createHarness({ root: await mkRoot('m-explicit'), silent: true, memoryMode: 'off', transport: async () => answer('ok') });
-    await src.run('x');
+    await src.memory.add({ text: 'cobalt-record', tags: ['cobalt'] });
     const dst = await createHarness({
       root: await mkRoot('m-explicit-dst'),
       silent: true,
@@ -131,6 +136,15 @@ try {
     assert.equal(dst.session.memoryMode, 'auto');
     assert.equal(dst.session.memoryInjection, 'none');
     assert.equal(dst.restored.memoryModeSource, 'explicit');
+    assert.equal((await dst.run('cobalt')).recall.hits.length, 1);
+    let sent;
+    const withRecall = await createHarness({
+      root: await mkRoot('m-recall'), restore: src.snapshot(), memoryMode: 'auto',
+      transport: async ({ messages }) => { sent = messages[0].content; return answer('ok'); },
+    });
+    await withRecall.run('cobalt');
+    assert.match(sent, /cobalt-record/);
+    await withRecall.close();
     await src.close();
     await dst.close();
     return '显式 auto/none 覆盖快照的 off/system';
@@ -184,6 +198,9 @@ try {
     assert.equal(calls, before, '耗尽后不能再发请求');
     assert.equal(h.budget().halted, true);
     assert.equal(h.budget().limit, 1, 'halted 路径也要保持一致口径');
+    const third = await h.run('第三次');
+    assert.deepEqual(third.budget, second.budget);
+    assert.equal(calls, before);
     await h.close();
     return '导出一致；耗尽后 calls 未增加，halted=true';
   });
@@ -297,6 +314,88 @@ try {
     assert.ok(roles(forked.session.messages).length >= 4);
     await h.close();
     return 'max_rounds 后仍可 fork 第 2 轮';
+  });
+  await check('捕获失败保留轮次空缺', async () => {
+    const h = await createHarness({ root: await mkRoot('gap'), transport: async () => answer('ok') });
+    h.world.state.bad = () => {};
+    await h.run('first');
+    h.world.state = {};
+    await h.run('second');
+    assert.throws(() => h.fork({ afterRound: 1 }), /检查点/);
+    assert.deepEqual(h.session.checkpointRounds(), [2]);
+    assert.equal(h.fork({ afterRound: 2 }).session.messages.at(-2).content, 'second');
+    await h.close();
+  });
+
+  await check('恢复时覆盖 system，检查实际请求与历史', async () => {
+    const src = await createHarness({ root: await mkRoot('prompt'), system: 'OLD', transport: async () => answer('ok') });
+    await src.run('before');
+    const snap = src.snapshot();
+    await src.close();
+    for (const system of ['NEW', '']) {
+      const requests = [];
+      const h = await createHarness({
+        root: await mkRoot('prompt-' + system), restore: snap, system, systemAppend: 'suffix',
+        transport: async ({ messages }) => { requests.push(structuredClone(messages)); return answer('ok'); },
+      });
+      await h.run('after');
+      await h.run('again');
+      for (const messages of requests) {
+        assert.deepEqual(messages.filter(m => m.role === 'system').map(m => m.content), [system ? 'NEW\n\nsuffix' : 'suffix']);
+        assert.equal(messages[1].content, 'before');
+      }
+      assert.equal(snap.session.messages[0].content, 'OLD');
+      await h.close();
+    }
+  });
+
+  await check('恢复时新预算允许继续，原预算仍阻止请求', async () => {
+    let calls = 0;
+    const src = await createHarness({ root: await mkRoot('spent'), budget: { limit: 1, used: 1 }, transport: async () => answer('ok') });
+    await src.run('stop');
+    const same = await createHarness({
+      root: await mkRoot('same'), restore: src.snapshot(), transport: async () => answer('unexpected'),
+    });
+    assert.equal((await same.run('stop again')).status, 'budget_exhausted');
+    assert.deepEqual(same.budget(), src.budget());
+    await same.close();
+    const legacy = src.snapshot();
+    delete legacy.session.sharedBudget;
+    await assert.rejects(
+      createHarness({ root: await mkRoot('legacy-budget'), restore: legacy, transport: async () => answer('unexpected') }),
+      /budget 或 maxModelCalls/,
+    );
+    const dst = await createHarness({
+      root: await mkRoot('resume'), restore: legacy, budget: { limit: 10, used: 0 },
+      transport: async () => { calls++; return answer('ok'); },
+    });
+    assert.equal(dst.budget().halted, false);
+    assert.equal((await dst.run('resume')).status, 'done');
+    assert.equal(calls, 1);
+    assert.equal((await src.run('still spent')).status, 'budget_exhausted');
+    await src.close();
+    await dst.close();
+  });
+
+  await check('模块工具状态经检查点和 JSON 往返，分支独立', async () => {
+    const root = await mkRoot('counter');
+    await fs.writeFile(path.join(root, 'tools', 'counter.mjs'), [
+      "export const meta = { name: 'counter', description: '计数', parameters: { type: 'object' }, latencyMs: 0 };",
+      "export default (_, {state}) => String(state.n = (state.n ?? 0) + 1);",
+    ].join('\n'));
+    const a = await createHarness({ root, transport: async () => answer('ok') });
+    const count = async h => (await h.registry.call('counter')).content;
+    assert.equal(await count(a), '1');
+    await a.run('checkpoint');
+    const restore = JSON.parse(JSON.stringify(a.fork({ afterRound: 1 })));
+    assert.equal(await count(a), '2');
+    const b = await createHarness({ root, restore, transport: async () => answer('ok') });
+    assert.equal(await count(b), '2');
+    assert.equal(await count(a), '3');
+    b.registry.stateFor('counter').bad = new Map();
+    assert.throws(() => b.snapshot(), /ctx.state/);
+    await a.close();
+    await b.close();
   });
 } finally {
   const failures = results.filter((item) => !item.ok).length;

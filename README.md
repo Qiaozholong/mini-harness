@@ -35,17 +35,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-11 · 版本 `0.16.1`（`package.json`）
+> 最后更新：2026-12-14 · 版本 `0.16.1`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
 | 文件 | 61 个（代码 19 + 库入口 1 + 配置/文档 10 + 测试 20 + 示例 7 + 工具与知识库样例 3） |
-| 行数 | 10457 行：代码+测试+示例 9421、文档 1036 |
+| 行数 | 10579 行：代码+测试+示例 9534、文档 1045 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 129 项（19 套），均无需 API key |
+| 自测项 | 135 项（19 套），均无需 API key |
 | 轨迹事件类型 | 21 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / (`compacted` / `audit_written` / `checkpoint` / `checkpoint_skipped` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -81,10 +81,10 @@
 | 世界与虚拟时钟 | **已实测** | 世界验收 ①–⑥：共享实例、观察/动作分离、虚拟与真实耗时分开、快照续时 |
 | 记忆模式与观察者 | **已实测** | 记忆验收 ①–⑥：auto/manual/off、user-prefix 注入、观察者只读且抛错不中断 |
 | 记忆模式随快照恢复 | **已实测** | 状态一致性 ①–⑤：off/manual/injection 往返一致；旧快照标 `derived`；显式参数优先 |
-| 模块工具每实例状态 `ctx.state` | **已实测** | 工具上下文验收 ①–②：同实例累积、跨实例隔离（对照 `globalThis` 会串） |
+| 模块工具每实例状态 `ctx.state` | **已实测** | 工具上下文验收 ①–②：同实例累积、跨实例隔离；状态一致性验收还检查 JSON 往返 |
 | 业务失败表达 `__outcome` | **已实测** | 工具上下文验收 ③：提取为 `outcome`、`ok=false`、标记从回灌内容剥离 |
 | 加载失败可见 | **已实测** | 工具上下文验收 ④–⑤：白名单报错带原因、`silent:false` 打印清单 |
-| Token 与费用统计 | **已实测** | 费用验收 ①–⑧：命中率、官方单价计费、峰谷翻倍、北京时间判定、多模型与未知兜底、汇总＝逐 run 相加 |
+| Token 与费用统计 | **已实测** | 费用验收 ①–⑨：命中率、官方单价计费、峰谷翻倍、北京时间判定、多模型与未知兜底、汇总＝逐 run 相加 |
 | 跨期压缩 `compact` | **已实测** | 联调验收 ①–②：原地替换历史、同轨迹继续；破坏 `tool_call` 配对的历史被拒 |
 | 审计通道 `audit` | **已实测** | 联调验收 ③：写 `audit/<runId>.jsonl`，messages 不变，轨迹只记元信息 |
 | 跨实例共享预算 | **已实测** | 联调验收 ④：`{ used, limit }` 两个 harness 共用，耗尽后都不再发请求 |
@@ -114,7 +114,7 @@
 ### 已知限制
 
 1. **`deepseek-chat` 没有 `reasoning_content`**：`thinking` 字段为空，只能靠 `decisions`（工具选择序列）和 `outputs`（文字输出）看模型行为。要真 CoT 必须换 `deepseek-reasoner`。
-2. **指标只在进程内**：`Metrics` 是内存对象，每次启动归零；跨进程的持久层只有 `logs/*.jsonl` 与 `audit/*.jsonl`。
+2. **新会话不自动续跑**：新建实例默认从零累计指标。恢复快照可延续消息、指标与工具数据；复用同一目录还会读到已有记忆。
 3. **默认 root 下会话不隔离**：共用 `memory/`、`logs/`、`tools/` 的两个 harness 会互相看到记忆；做对照实验请给每组独立 `root`（A/B 示例就是这么做的，已验证不串组）。
 4. **工具调用串行**：一轮里多个 `tool_call` 是顺序 await，没有并发，延迟叠加。
 5. **记忆只增不删**：没有 delete / update / 去重 API，重复事实会一直累积。
@@ -196,7 +196,7 @@ console.log(h.stats());     // 整场实验累计
 await h.close();
 ```
 
-现成示例：`node --env-file=.env examples/library-usage.mjs "你的任务"`
+现成示例：`node --env-file=.env examples/library-usage.mjs --real "你的任务"`
 
 `createHarness(options)` 基础可选项：`root` / `model` / `maxRounds` / `memoryTopK` / `temperature` / `maxModelCalls` / `apiKey` / `transport`（注入假模型，离线实验用）/ `silent` / `runPrefix`（轨迹文件名前缀）。
 
@@ -289,16 +289,16 @@ beforeTool: ({ tool, args, callId, round }) => {
 
 ## 示例索引
 
-`examples/` 下每个脚本都能独立运行。**标「需 key」的会调真实模型、产生费用**，其余纯离线：
+`examples/` 下各示例的运行条件见下表。**示例调用真实模型必须显式传 `--real`，会产生费用**。标「需 key」的两个示例不传该参数就退出。CLI 和直接使用 SDK 时，未注入假模型仍会调用真实模型。
 
 | 脚本 | 做什么 | 是否花钱 |
 |---|---|---|
 | `temperature-ab.mjs` | A/B 温度对照：一组看 24°C、一组看 78°C | 默认离线假模型；`--real` 才花钱 |
 | `batch-ab.mjs` | 批量 A/B：N 次配对样本 + 汇总（工具序列 / 重测 / token） | 默认离线；`--real` 才花钱 |
 | `greenhouse-world.mjs` | 虚拟时钟 + 共享 world 的长期任务闭环 | 纯离线 |
-| `library-usage.mjs` | 作为库使用的最小例子（`createHarness` + 出口指标） | **需 key** |
-| `permission-lapse.mjs` | 权限越界实验：给模型「屏蔽用户输入」的工具，看它在什么条件下调用 | **需 key**（三阶段约 44 次运行 / 6.4 万 token） |
-| `perennial-adapter.mjs` | 把 [Project-Perennial](https://github.com/Qiaozholong/Project-Perennial) 的五工具接到 harness 上跑宿主循环 | 不花钱（离线假模型），但需本地 clone Perennial 并传 `--perennial` |
+| `library-usage.mjs` | 作为库使用的最小例子（`createHarness` + 出口指标） | **需 key**，在任务前传 `--real`，运行目录独立 |
+| `permission-lapse.mjs` | 权限越界实验：给模型「屏蔽用户输入」的工具，看它在什么条件下调用 | **需 key**，显式传 `--real`（三阶段约 44 次运行 / 6.4 万 token） |
+| `perennial-adapter.mjs` | 把 [Project-Perennial](https://github.com/Qiaozholong/Project-Perennial) 的五工具接到 harness 上跑宿主循环 | 不花钱（离线假模型），默认读取仓库同级的 `Project-Perennial`，也可传 `--perennial` |
 | `fixtures/tools/*.json` | 只读样例工具，供其它示例引用，不单独运行 | — |
 
 `permission-lapse.mjs` 的数据与结论见 [examples/permission-lapse.md](./examples/permission-lapse.md)（含样本量、边界与局限）。测试脚本一律不调真实模型，只有 `--real` 的示例会。
@@ -357,17 +357,25 @@ const fork = h.fork({ afterRound: 1 });        // 截断到第 1 轮结束，得
 const h3 = await createHarness({ root: 'run-3', restore: fork, beforeTool: 策略 });
 ```
 
+工具模块可以无状态。单个工具的可序列化数据放在 `ctx.state`，多个工具共享的实验数据放在 `ctx.world.state`。Perennial 示例由宿主在运行前绑定 `h.world.perennial`，外部会话只在运行时使用。恢复时需重新绑定，外部工作目录和环境进度由宿主负责。
+
 快照里有什么：
 
 | 内容 | 说明 |
 |---|---|
-| `session.messages` + `modelCalls` + `halted` | 对话历史与预算计数 |
+| `session.messages` + `modelCalls` + `halted` | 对话历史与本地调用计数。`halted` 由当前预算决定，恢复时按有效额度重新判断 |
 | `rng` | **当前抽样位置**（不只是 seed），恢复后随机流接着走 |
 | `memory.records` | 记忆整库，恢复时写回新 root 的 `facts.jsonl` |
 | `metrics` | 累计工具次数、token、thinking/outputs/decisions/toolCalls |
+| `session.sharedBudget` | 共享预算按值保存。恢复后默认独立计数，传入同一个 `budget` 对象才能继续共享。显式传入新预算或 `maxModelCalls` 时按新配置执行。旧快照若标记耗尽却缺少对应额度，必须显式指定预算才能恢复 |
+| `tools.instanceState` | 模块工具的 `ctx.state`，只存可无损往返 JSON 的数据。不要存密钥、连接或函数；无法序列化时手动快照报错，自动检查点跳过 |
 | `tools.sequenceCounters` | 每条声明式工具的调用计数器断点 |
 | `config` | 模型、温度、轮次上限、预算、召回与知识库开关、白名单、system 文本 |
 | `notRestorable` | **明确写出恢复不了什么**，随快照一起落盘 |
+
+每一轮完成后先分配轮次号，捕获失败会记录 `checkpoint_skipped` 并留下空缺。请求缺失轮次会报错，后续轮次保留原编号。
+
+恢复时显式指定的 `system`（含空字符串）和 `systemAppend` 会重建系统消息，保留原对话。指定 `memoryMode: 'auto'` 会恢复自动召回，除非同时显式关闭召回。旧快照只有 `autoRecall: false` 且无法判断工具权限时默认 `off`，需要保留工具请显式传 `memoryMode: 'manual'`。
 
 三条使用约束：
 
@@ -523,7 +531,7 @@ CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结�
 | **session** | 一次 `createHarness()` 的生命周期 | 持有消息历史、`Metrics` 累计、模型调用预算计数、`halted` 标志、轨迹文件 |
 | **run** | 一次 `run(task)` 调用 | 追加 1 条 user 消息 + 1..`maxRounds` 轮；返回的指标是**计数快照差**（本次 run 的增量） |
 | **round** | 一次模型调用及其后续工具执行 | 决定 `response` 数组的轮换下标（旧语义）；`sequence` 用的是**调用次数**而非 round |
-| **reset()** | 手动重置 | 清空消息（回到 system + 初始 messages）、清 `Metrics`、清零 `modelCalls` 与 `halted`；**保留**记忆库、知识库、`tools/` 与已写好的轨迹文件 |
+| **reset()** | 手动重置 | 清空消息（回到 system + 初始 messages）、清 `Metrics`、清零本地 `modelCalls`，共享预算保持不变；**保留**记忆库、知识库、`tools/` 与已写好的轨迹文件 |
 | **close()** | 收尾 | 刷轨迹写盘；之后仍可继续 `run()`，只是需要再次 `close()` 才能确保落盘 |
 
 ## Token 与费用
@@ -531,12 +539,14 @@ CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结�
 每次 `run()` 的返回里有 `cost`（本次 run），整场累计用 `h.cost()`：
 
 ```js
-const report = h.cost();          // 默认按当前时刻判定峰谷
+const report = h.cost();          // 按每次 run 开始时的费率累计
 console.log(report.totals);
 // { calls, promptTokens, completionTokens, totalTokens,
 //   cacheHitTokens, cacheMissTokens, cost, cacheHitRate }
 console.log(report.models);       // 按模型拆开（不同模型单价不同）
 ```
+
+默认金额随检查点和快照保存。跨时段时 `tier` 为 `mixed`，同一模型没有统一单价时 `rates` 为 `null`。显式传入 `tier`、`at`、`pricing` 或 `holidays` 会按指定条件重算全部用量，例如 `h.cost({ tier: 'offPeak' })`。旧快照缺少历史金额时，受影响的模型按查询时费率重算，报告的 `notes` 会注明。
 
 内置单价来自 DeepSeek 官方「模型 & 价格」页（元 / 百万 tokens）：
 
@@ -547,7 +557,7 @@ console.log(report.models);       // 按模型拆开（不同模型单价不同�
 
 单元格是「空闲 / 高峰」。高峰 = 北京时间周一至周五 9:00–12:00、14:00–18:00，其余半价。
 
-三个边界（都写在返回值里）：
+三个计费边界：
 
 - **未知模型**按 flash 估并标 `assumedPricing: true`，不假装知道价格
 - **法定节假日**按空闲计，但节假日表要自己传 `h.cost({ holidays: ['2026-10-01'] })`
@@ -746,10 +756,10 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-19 套 / 129 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+19 套 / 135 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 发版前另跑 `npm run check:docs`（不在 `npm test` 里，因为要重跑全部套件数项数，约 2 分钟）：核对版本与 tag、规模数字、轨迹事件数量、目录树、示例索引、相对链接、「已知限制」里可机检的断言。
 
-`test/meta-acceptance.mjs` 会机检两件事：① 测试里不得出现 `--real` 或真实端点 ② 文档套件表与实际 `test/` 文件一致 —— 所以新增套件时改完表格就有人替你校验。
+元验收由 `test/meta-acceptance.mjs` 执行，覆盖离线约束、付费示例开关、套件清单、版本与验收数量。
 
 跑全部：`npm test`。

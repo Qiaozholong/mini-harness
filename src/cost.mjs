@@ -118,10 +118,18 @@ export function computeUsageCost({ usage = {}, model, at = new Date(), tier, pri
 
 /** 把多个模型的费用汇总成一份报告 */
 export function summarizeCost(entries = [], options = {}) {
-  const models = entries.map((entry) => ({
-    ...computeUsageCost({ ...options, ...entry }),
-    calls: num(entry.calls),
-  }));
+  const models = entries.map(({ recorded, ...entry }) => {
+    const item = { ...computeUsageCost({ ...options, ...entry }), calls: num(entry.calls) };
+    if (recorded?.billedMicros != null) {
+      item.cost = recorded.billedMicros / 1e6;
+      item.tier = recorded.billedTier;
+      item.rates = recorded.billedRates ? JSON.parse(recorded.billedRates) : null;
+      item.assumedPricing = Boolean(recorded.assumedPricing);
+    }
+    return item;
+  });
+  const tiers = new Set(models.map(item => item.tier));
+  const fallback = entries.some(entry => entry.recorded && entry.recorded.billedMicros == null);
   const totals = models.reduce(
     (acc, current) => ({
       calls: acc.calls + num(current.calls),
@@ -137,7 +145,7 @@ export function summarizeCost(entries = [], options = {}) {
 
   return {
     currency: PRICING_CURRENCY,
-    tier: isPeakHour(options.at ?? new Date(), options) ? 'peak' : 'offPeak',
+    tier: tiers.size > 1 ? 'mixed' : (models[0]?.tier ?? resolvePricing('deepseek-flash', options).tier),
     pricingSource: PRICING_SOURCE,
     models,
     totals: {
@@ -146,6 +154,7 @@ export function summarizeCost(entries = [], options = {}) {
       cacheHitRate: totals.promptTokens ? round(totals.cacheHitTokens / totals.promptTokens, 4) : 0,
     },
     notes: [
+      fallback ? '旧快照缺少历史费用，受影响的模型按查询时费率重算' : null,
       '金额按官方刊例价估算，不含赠送余额、折扣与 Search/Fetch 等按次计费项',
       '法定节假日按空闲时段计，但节假日表需调用方传入 holidays',
       models.some((item) => item.assumedPricing) ? '存在未登记单价的模型，已按 deepseek-flash 估算并标记 assumedPricing' : null,
