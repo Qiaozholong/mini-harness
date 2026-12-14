@@ -1,4 +1,4 @@
-import { Metrics, diffCounts } from './metrics.mjs';
+import { Metrics, diffCounts, diffUsage } from './metrics.mjs';
 import { computeUsageCost } from './cost.mjs';
 import { validateMessages } from './snapshot.mjs';
 import { buildSystemPrompt } from './prompt.mjs';
@@ -95,101 +95,50 @@ export class AgentSession {
       throw new Error(`AgentSession 缺少必需依赖：${missing.join(', ')}（放在 deps 或扁平参数里都行）`);
     }
 
-    // ---- 分组视图：config 可序列化，deps 是组件与回调 ----
+    // config / deps 是唯一存储，旧的扁平属性只转发读写。
+    const limit = Number(maxModelCalls);
+    const callback = value => typeof value === 'function' ? value : null;
     this.config = {
       silent: Boolean(silent),
       systemText: systemText === undefined ? null : String(systemText),
-      systemAppend: systemAppend === undefined || systemAppend === null ? null : String(systemAppend),
+      systemAppend: systemAppend == null ? null : String(systemAppend),
       autoRecall: autoRecall !== false && memoryMode !== 'manual' && memoryMode !== 'off',
       kbIndexEnabled: kbIndexEnabled !== false,
-      maxModelCalls,
-      memoryMode,
-      memoryInjection,
+      maxModelCalls: Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : null,
+      memoryMode: ['auto', 'manual', 'off'].includes(memoryMode) ? memoryMode : 'auto',
+      memoryInjection: ['system', 'user-prefix', 'none'].includes(memoryInjection) ? memoryInjection : 'system',
       logRequests: Boolean(logRequests),
       seed: seed ?? null,
       pricing: pricing ?? null,
-      checkpointLimit,
+      checkpointLimit: Number.isFinite(Number(checkpointLimit)) && Number(checkpointLimit) >= 1 ? Math.floor(Number(checkpointLimit)) : 32,
     };
     this.deps = {
-      llm,
-      registry,
-      memory,
-      kb,
-      trace,
-      metrics,
-      world,
-      rng,
-      beforeTool,
-      afterTool,
-      deferResolver,
-      observers,
-      captureState,
-      budget,
+      cfg, llm, registry, memory, kb, trace, world, rng,
+      metrics: metrics ?? new Metrics(),
+      beforeTool: callback(beforeTool),
+      afterTool: callback(afterTool),
+      deferResolver: callback(deferResolver),
+      observers: observers && typeof observers === 'object' ? observers : {},
+      captureState: callback(captureState),
+      budget: budget && typeof budget === 'object' ? budget : null,
     };
+    for (const group of [this.config, this.deps]) {
+      for (const key of Object.keys(group)) {
+        Object.defineProperty(this, key === 'budget' ? 'budgetRef' : key, {
+          enumerable: true,
+          get: () => group[key],
+          set: value => { group[key] = value; },
+        });
+      }
+    }
 
-    this.cfg = cfg;
-    this.llm = llm;
-    this.registry = registry;
-    this.memory = memory;
-    this.kb = kb;
-    this.trace = trace;
-    this.metrics = metrics ?? new Metrics();
-    this.silent = silent;
-    this.rng = rng ?? null;
-
-    // 输入控制：显式 system（'' 合法）+ 初始 messages（独立复制，不含 system）
     const incoming = Array.isArray(initialMessages) ? initialMessages : [];
-    this.systemText = systemText === undefined ? null : String(systemText);
     this.systemFromMessages = incoming.find((item) => item?.role === 'system')?.content ?? null;
     this.initialMessages = clone(incoming.filter((item) => item?.role !== 'system'));
-
-    this.autoRecall = autoRecall !== false && memoryMode !== 'manual' && memoryMode !== 'off';
-    this.kbIndexEnabled = kbIndexEnabled !== false;
-
-    // 世界与虚拟时钟（B 项）：同一个 harness 实例内共享给所有工具
-    this.world = world ?? null;
-
-    // 记忆模式与注入位置（D 项）
-    this.memoryMode = ['auto', 'manual', 'off'].includes(memoryMode) ? memoryMode : 'auto';
-    this.memoryInjection = ['system', 'user-prefix', 'none'].includes(memoryInjection)
-      ? memoryInjection
-      : 'system';
-
-    // 只读观察者（拿到的是深拷贝，抛错也不会中断实验）
-    this.observers = observers && typeof observers === 'object' ? observers : {};
-
-    // system 追加段：整体替换会丢掉默认提示，这里给一个只追加的入口（issue #2）
-    this.systemAppend = systemAppend === undefined || systemAppend === null ? null : String(systemAppend);
-
-    // defer 决策解析器（issue #5）：beforeTool 返回 defer 时，由它给出放行/拒绝
-    this.deferResolver = typeof deferResolver === 'function' ? deferResolver : null;
-
-    // 自定义单价（覆盖 src/cost.mjs 的官方刊例价）
-    this.pricing = pricing ?? null;
-
-    // 每轮结束的检查点（fork 用它定位，避免「截断消息 + 套用最新状态」的错位）
-    this.captureState = typeof captureState === 'function' ? captureState : null;
-    this.checkpointLimit = Number.isFinite(Number(checkpointLimit)) && Number(checkpointLimit) > 0 ? Math.floor(Number(checkpointLimit)) : 32;
     this.checkpoints = [];
-    // 跨 run 的轮次编号：fork({afterRound}) 用的是「第 n 个完整轮次」，不随 run 重置
     this.runNumber = 0;
     this.completedRounds = 0;
-
-    // 整场实验共享的模型调用预算
-    const limit = Number(maxModelCalls);
-    this.maxModelCalls = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : null;
-    // 跨实例共享预算：传 { used, limit } 对象，多 harness 共用同一个计数器
-    this.budgetRef = budget && typeof budget === 'object' ? budget : null;
     this.modelCalls = 0;
-    this.halted = false;
-
-    // 工具返回干预点：返回 string 则替换回灌内容，返回 undefined 保留原文
-    this.afterTool = typeof afterTool === 'function' ? afterTool : null;
-    // 执行前策略钩子：决定 allow / veto / rewrite
-    this.beforeTool = typeof beforeTool === 'function' ? beforeTool : null;
-    this.logRequests = Boolean(logRequests);
-    this.seed = seed ?? null;
-
     this.lastRun = null;
     this.messages = this.#freshHistory('');
   }
@@ -218,16 +167,17 @@ export class AgentSession {
     const local = Number(runRound);
     if (!Number.isFinite(local) || local <= 0) return null;
 
+    // 轮次属于实验历史，抓取失败只留下空缺。
+    this.completedRounds += 1;
     let snapshot;
     try {
       snapshot = this.captureState();
       validateMessages(snapshot.session.messages);
     } catch (err) {
-      this.trace.event('checkpoint_skipped', { run: this.runNumber, runRound: local, reason: String(err?.message ?? err) });
+      this.trace.event('checkpoint_skipped', { round: this.completedRounds, run: this.runNumber, runRound: local, reason: String(err?.message ?? err) });
       return null;
     }
 
-    this.completedRounds += 1;
     const entry = {
       round: this.completedRounds, // 全局编号，fork 用它
       runNumber: this.runNumber,
@@ -258,7 +208,13 @@ export class AgentSession {
     return this.checkpoints.map((item) => item.round);
   }
 
-  #budgetLimit() {    if (this.budgetRef) {
+  get halted() {
+    const limit = this.#budgetLimit();
+    return limit !== null && this.#budgetUsed() >= limit;
+  }
+
+  #budgetLimit() {
+    if (this.budgetRef) {
       const shared = Number(this.budgetRef.limit);
       if (Number.isFinite(shared) && shared > 0) return Math.floor(shared);
     }
@@ -359,7 +315,6 @@ export class AgentSession {
     this.messages = this.#freshHistory('');
     this.lastRun = null;
     this.modelCalls = 0;
-    this.halted = false;
     // 检查点与全局轮次编号一起清空：reset 之后旧的轮次不再可 fork
     this.checkpoints = [];
     this.runNumber = 0;
@@ -370,30 +325,6 @@ export class AgentSession {
     const startedAt = Date.now();
     this.runNumber += 1;
 
-    if (this.halted) {
-      const text = `[harness] 本次实验的模型调用预算已耗尽（上限 ${this.maxModelCalls} 次），不再发出新请求。`;
-      this.lastRun = {
-        runId: this.trace.runId,
-        traceFile: this.trace.file,
-        status: 'budget_exhausted',
-        rounds: 0,
-        durationMs: 0,
-        answer: text,
-        usage: { prompt: 0, completion: 0, total: 0, cached: 0 },
-        llmCalls: 0,
-        modelCalls: 0,
-        budget: { limit: this.maxModelCalls, used: this.modelCalls, remaining: 0 },
-        toolStats: [],
-        toolCallCount: 0,
-        toolCalls: [],
-        intervenedCount: 0,
-        thinking: [],
-        outputs: [],
-        decisions: [],
-      };
-      return text;
-    }
-
     // 单次 run 的账 = 计数快照差
     const baseCounts = this.metrics.counts();
     const baseThinking = this.metrics.thinking.length;
@@ -402,24 +333,20 @@ export class AgentSession {
     const baseToolCalls = this.metrics.toolCalls.length;
 
     // 自动召回：只有 auto 模式做；注入位置决定放 system、放 user 前缀，还是不注入
-    const recallHits = this.autoRecall ? this.memory.search(userInput, this.cfg.memoryTopK) : [];
+    const recallHits = !this.halted && this.autoRecall ? this.memory.search(userInput, this.cfg.memoryTopK) : [];
     const prefixBlock =
       this.autoRecall && this.memoryInjection === 'user-prefix' && recallHits.length
         ? `相关记忆（自动召回，仅供参考）：\n${recallHits.map((hit) => `- ${hit.text}`).join('\n')}\n\n`
         : '';
     const virtualStart = this.world?.now ?? null;
-    const runAt = new Date(startedAt);
+    const price = usage => computeUsageCost({
+      usage, model: this.llm.model, at: new Date(startedAt), pricing: this.pricing,
+    });
+    let runCost = price({});
 
     const snapshotRun = (status, rounds, answer) => {
       const delta = diffCounts(baseCounts, this.metrics.counts());
       const toolCalls = this.metrics.toolCalls.slice(baseToolCalls);
-      // 本次 run 的费用（按模型单价 + 峰谷时段估算）
-      const runCost = computeUsageCost({
-        usage: delta.usage,
-        model: this.llm.model,
-        at: runAt,
-        pricing: this.pricing,
-      });
       this.lastRun = {
         runId: this.trace.runId,
         traceFile: this.trace.file,
@@ -430,14 +357,7 @@ export class AgentSession {
         usage: delta.usage,
         llmCalls: delta.llmCalls,
         modelCalls: delta.llmCalls,
-        budget: this.#budgetLimit()
-          ? {
-              limit: this.#budgetLimit(),
-              used: this.#budgetUsed(),
-              remaining: Math.max(0, this.#budgetLimit() - this.#budgetUsed()),
-              shared: Boolean(this.budgetRef),
-            }
-          : null,
+        budget: this.#budgetLimit() === null ? null : this.budgetInfo(),
         toolStats: delta.toolStats,
         toolCallCount: toolCalls.length,
         toolCalls,
@@ -463,6 +383,15 @@ export class AgentSession {
       });
       return this.lastRun;
     };
+
+    const exhausted = round => {
+      const { limit, used, shared } = this.budgetInfo();
+      this.trace.event('budget_exhausted', { round, limit, used, shared });
+      const text = `[harness] 达到 maxModelCalls 上限（${limit} 次），已停止发请求；本轮结果不完整。`;
+      return snapshotRun('budget_exhausted', round - 1, text).answer;
+    };
+    // 已耗尽时不写入没有回答的 user 消息，也不污染下一次恢复。
+    if (this.halted) return exhausted(1);
 
     // 每次 run 都重建 system prompt：刚写入的记忆/工具，这一轮就能看到
     if (this.#explicitSystem() === null) {
@@ -511,17 +440,7 @@ export class AgentSession {
       if (round > 1) this.#recordCheckpoint(round - 1);
 
       // 预算检查：不再发请求，保留部分结果
-      if (this.#budgetLimit() !== null && this.#budgetUsed() >= this.#budgetLimit()) {
-        this.halted = true;
-        this.trace.event('budget_exhausted', {
-          round,
-          limit: this.#budgetLimit(),
-          used: this.#budgetUsed(),
-          shared: Boolean(this.budgetRef),
-        });
-        const text = `[harness] 达到 maxModelCalls 上限（${this.#budgetLimit()} 次），已停止发请求；本轮结果不完整。`;
-        return snapshotRun('budget_exhausted', round - 1, text).answer;
-      }
+      if (this.halted) return exhausted(round);
 
       const roundMark = this.messages.length;
       const toolDecls = this.registry.list();
@@ -572,6 +491,12 @@ export class AgentSession {
 
       // ---- 出口指标：token / 思维链 / 模型输出 / 决策 ----
       this.metrics.recordLlm({
+        // 每轮按本次 run 的累计用量更新，避免逐轮四舍五入。
+        bill: totals => {
+          const previous = runCost.cost;
+          runCost = price(diffUsage(baseCounts.usage, totals));
+          return { ...runCost, micros: Math.round((runCost.cost - previous) * 1e6) };
+        },
         round,
         usage: response.usage,
         finishReason: response.finishReason,

@@ -60,7 +60,7 @@ export class Metrics {
     return this;
   }
 
-  recordLlm({ round, usage, finishReason, model = 'unknown' }) {
+  recordLlm({ round, usage, finishReason, model = 'unknown', bill }) {
     this.llmCalls += 1;
     if (usage) {
       this.usage.prompt += Number(usage.prompt_tokens) || 0;
@@ -71,6 +71,17 @@ export class Metrics {
 
     // 按模型累计（费用统计按模型单价算）
     const perModel = this.byModel.get(model) ?? { model, calls: 0, prompt: 0, completion: 0, total: 0, cached: 0 };
+    // 每轮都入账，保证中途 fork 也能恢复当时的金额。旧快照缺价格时不伪造历史。
+    const billing = bill?.(this.usage);
+    if (billing && (!perModel.calls || perModel.billedMicros != null)) {
+      perModel.billedMicros = (perModel.billedMicros ?? 0) + billing.micros;
+      perModel.billedTier = !perModel.billedTier || perModel.billedTier === billing.tier ? billing.tier : 'mixed';
+      const rates = JSON.stringify(billing.rates);
+      perModel.billedRates = !perModel.calls || perModel.billedRates === rates ? rates : null;
+      perModel.assumedPricing ||= billing.assumedPricing;
+    } else {
+      delete perModel.billedMicros;
+    }
     perModel.calls += 1;
     perModel.prompt += Number(usage?.prompt_tokens) || 0;
     perModel.completion += Number(usage?.completion_tokens) || 0;
@@ -226,6 +237,15 @@ export class Metrics {
   }
 }
 
+export function diffUsage(before, after) {
+  return {
+    prompt: after.prompt - before.prompt,
+    completion: after.completion - before.completion,
+    total: after.total - before.total,
+    cached: after.cached - before.cached,
+  };
+}
+
 /** 计算两次计数快照之间的增量（即单次 run 的账） */
 export function diffCounts(before, after) {
   const toolStats = [];
@@ -256,12 +276,7 @@ export function diffCounts(before, after) {
 
   return {
     llmCalls: after.llmCalls - before.llmCalls,
-    usage: {
-      prompt: after.usage.prompt - before.usage.prompt,
-      completion: after.usage.completion - before.usage.completion,
-      total: after.usage.total - before.usage.total,
-      cached: after.usage.cached - before.usage.cached,
-    },
+    usage: diffUsage(before.usage, after.usage),
     toolStats,
   };
 }

@@ -4,6 +4,7 @@
  *   node test/meta-acceptance.mjs
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,6 +112,17 @@ try {
     assert.equal(Number(section[1]), suites, `覆盖段写 ${section[1]} 套，验收表是 ${suites} 套`);
     assert.equal(Number(section[2]), total, `覆盖段写 ${section[2]} 项，验收表是 ${total} 项`);
     return `${total} 项 / ${suites} 套，README 四处数字一致`;
+  });
+  await check('⑥ 付费示例未显式授权时在装配前退出', () => {
+    for (const file of ['library-usage.mjs', 'permission-lapse.mjs']) {
+      const result = spawnSync(process.execPath, [path.join(ROOT, 'examples', file)], {
+        env: { SystemRoot: process.env.SystemRoot ?? '' },
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+      assert.equal(result.status, 2, file);
+      assert.match(result.stderr, /--real/, file);
+    }
   });
 } finally {
   const failures = results.filter((item) => !item.ok).length;

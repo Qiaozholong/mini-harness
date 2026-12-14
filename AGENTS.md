@@ -5,7 +5,7 @@
 **先记住三件事，其余都是细节：**
 
 1. 这是**实验用** harness，不是生产框架。它故意「看得少」：工具对它是黑盒，返回体不解析、不校验，异常不重试。
-2. **改代码前先跑 `npm test`**（19 套、129 项，全部离线、不需要 key）。改完再跑一遍，绿了才算完。
+2. **改代码前先跑 `npm test`**（19 套、135 项，全部离线、不需要 key）。改完再跑一遍，绿了才算完。
 3. **不要替模型判断数据真假**。所有「这次是假成功吗」「工具真的坏了吗」的判断留给人看轨迹 —— 这是本项目的核心设计边界，别越线。
 
 ---
@@ -37,7 +37,7 @@ src/trace.mjs        轨迹落盘 logs/<runId>.jsonl（排队异步写，读文�
 
 ```bash
 node test/selftest.mjs        # 15 项：循环 / 记忆 / 知识库 / 轨迹 / 指标 / SDK
-npm test                      # 全部 19 套 129 项（离线，无 key）
+npm test                      # 全部 19 套 135 项（离线，无 key）
 node examples/temperature-ab.mjs        # 看一次 A/B 干预长什么样
 node examples/greenhouse-world.mjs      # 看虚拟时钟长期任务
 npm run check:docs                      # 发版前核对文档一致性（不在 npm test 里，约 2 分钟）
@@ -93,7 +93,7 @@ npm run check:docs                      # 发版前核对文档一致性（不�
 4. **白名单 + 缺工具文件**：恢复快照到新 root 时，工具文件必须先在位，否则构造期就会报「未注册」。
 5. **`response` 数组按 round 轮换，`sequence` 按调用次数轮换**：两者语义不同，别混用。
 6. **金额要按官方单价算**：`src/cost.mjs` 里是 2026 版刊例价，改价后先更新价表与 `cost-acceptance` 的快照断言，别让金额悄悄算错。
-7. **共享单例别做 cache-busting**：宿主 import 工具侧的 helper 时不要加 `?t=`，否则拿到另一个模块实例，工具懒创建第二份状态（Perennial 适配器踩过）。
+7. **外部会话由宿主注入**：Perennial 适配器通过 `ctx.world.perennial` 访问外部会话，别把会话对象放进 `ctx.state` 或模块全局变量。
 8. **模块工具 `ok` 恒为调用是否成功**：业务失败请在返回体里写 `__outcome`，别指望 `ok` 跟随返回体。
 
 ## 8. 需要真实模型时

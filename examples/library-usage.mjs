@@ -1,16 +1,28 @@
 /**
  * 实验环境接入示例：不经过 CLI，直接 import 驱动。
  *
- *   node --env-file=.env examples/library-usage.mjs
- *   node --env-file=.env examples/library-usage.mjs "换成你自己的任务"
+ *   node --env-file=.env examples/library-usage.mjs --real
+ *   node --env-file=.env examples/library-usage.mjs --real "换成你自己的任务"
  *
  * 结构：createHarness 一次装配 → run 多次 → 每次 run 直接拿到出口指标。
  */
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createHarness } from '../index.mjs';
 
-const task = process.argv.slice(2).join(' ') || '查一下杭州天气，并把结论记进记忆';
+if (process.argv[2] !== '--real') {
+  console.error('此示例会调用付费模型。请在任务前显式传入 --real。');
+  process.exit(2);
+}
 
-const harness = await createHarness({ silent: true, runPrefix: 'exp' });
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mini-harness-library-'));
+for (const dir of ['kb', 'tools']) {
+  await fs.cp(new URL('../' + dir + '/', import.meta.url), path.join(root, dir), { recursive: true });
+}
+const task = process.argv.slice(3).join(' ') || '查一下杭州天气，并把结论记进记忆';
+
+const harness = await createHarness({ root, silent: true, runPrefix: 'exp' });
 
 console.log(`任务：${task}`);
 console.log(`工具：${harness.toolNames().join(', ')}`);

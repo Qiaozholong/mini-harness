@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 /**
  * 快照 / 恢复 / 分叉。
  *
@@ -73,6 +75,18 @@ export function truncateAfterRound(messages, round) {
   return [...messages];
 }
 
+// 拒绝会在 JSON 往返时悄悄丢失的状态（如 Map、函数或循环引用）。
+function snapshotToolState(registry) {
+  const state = Object.fromEntries(registry?.instanceState ?? []);
+  try {
+    const copy = JSON.parse(JSON.stringify(state));
+    if (isDeepStrictEqual(state, copy)) return copy;
+  } catch (cause) {
+    throw new Error('ctx.state 无法序列化为 JSON', { cause });
+  }
+  throw new Error('ctx.state 经 JSON 往返后发生变化');
+}
+
 /** 抓取当前 harness 的状态快照（纯 JSON，可落盘、可跨进程） */
 export function captureSnapshot({ cfg, session, metrics, memory, registry, rng, world = null }) {
   const blackboxes = registry?.blackboxes ? [...registry.blackboxes.entries()] : [];
@@ -94,10 +108,11 @@ export function captureSnapshot({ cfg, session, metrics, memory, registry, rng, 
       memoryTopK: cfg.memoryTopK,
       autoRecall: session.autoRecall,
       // 记忆模式与注入位置必须进快照：否则 off/manual 恢复后会退回 auto（issue #22）
+      memoryToolsEnabled: registry.has('memory_search'),
       memoryMode: session.memoryMode ?? null,
       memoryInjection: session.memoryInjection ?? null,
       kbIndexEnabled: session.kbIndexEnabled,
-      systemText: session.systemText,
+      systemText: session.systemText ?? session.systemFromMessages,
       systemAppend: session.systemAppend ?? null,
       whitelist: registry?.whitelist ? [...registry.whitelist] : null,
       disableBuiltins: Boolean(registry?.disableBuiltins),
@@ -107,11 +122,12 @@ export function captureSnapshot({ cfg, session, metrics, memory, registry, rng, 
       messages: clone(session.messages),
       modelCalls: session.modelCalls,
       halted: Boolean(session.halted),
+      sharedBudget: session.budgetRef ? { limit: session.budgetRef.limit, used: session.budgetRef.used } : null,
     },
     rng: rng?.getState ? rng.getState() : null,
     memory: { records: clone(memory?.records ?? []) },
     metrics: metrics?.dump ? metrics.dump() : null,
-    tools: { sequenceCounters },
+    tools: { sequenceCounters, instanceState: snapshotToolState(registry) },
     virtualTime: world?.dump ? world.dump() : null,
     notRestorable: [...NOT_RESTORABLE],
   };

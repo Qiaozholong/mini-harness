@@ -56,7 +56,7 @@ function groupedSession(harness, config = {}, extraDeps = {}) {
 }
 
 try {
-  await check('① 扁平形状（SDK 路径）仍可用，且带 config / deps 分组视图', async () => {
+  await check('① SDK 分组与扁平构造兼容，读写同源', async () => {
     const harness = await createHarness({ root: await mkRoot('flat'), silent: true, transport: async () => answer() });
     const session = harness.session;
 
@@ -66,6 +66,16 @@ try {
     assert.equal(session.config.silent, true);
     assert.equal(session.deps.llm, session.llm, 'deps.llm 应与 session.llm 同引用');
     assert.equal(session.deps.registry, harness.registry);
+    const flat = new AgentSession({ ...session.deps, maxModelCalls: 3, metrics: new Metrics() });
+    flat.config.maxModelCalls = 1;
+    assert.equal(flat.maxModelCalls, 1);
+    flat.systemAppend = 'flat';
+    assert.equal(flat.config.systemAppend, 'flat');
+    flat.deps.beforeTool = () => 'allow';
+    assert.equal(flat.beforeTool, flat.deps.beforeTool);
+    await flat.run('first');
+    await flat.run('second');
+    assert.equal(flat.lastRun.status, 'budget_exhausted');
     await harness.close();
     return 'config / deps 视图齐全且指向同一组件';
   });

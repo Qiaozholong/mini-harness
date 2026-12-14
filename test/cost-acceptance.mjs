@@ -122,7 +122,7 @@ try {
     const run2 = await harness.run('第二次');
     const run3 = await harness.run('第三次');
 
-    const report = harness.cost({ tier: 'offPeak' });
+    const report = harness.cost();
     assert.equal(report.currency, 'CNY');
     assert.equal(report.models.length, 1, '只应有一个模型');
     const model = report.models[0];
@@ -164,6 +164,40 @@ try {
     assert.deepEqual(PRICING_TABLE['deepseek-v4-pro'].peak, { cacheHit: 0.3, cacheMiss: 9, output: 27 });
     assert.equal(resolvePricing('deepseek-reasoner').canonicalModel, 'deepseek-v4-pro', 'reasoner 应归到 pro 价');
     return 'flash / pro 两档四组单价核对通过';
+  });
+  await check('跨峰谷按 run 记账，显式费率可重算', async () => {
+    const h = await build({ name: 'mixed', usageList: [usage(1000, 200, 600)] });
+    const now = Date.now;
+    try {
+      Date.now = () => Date.parse('2026-12-14T10:00:00+08:00');
+      const a = await h.run('peak');
+      Date.now = () => Date.parse('2026-12-14T20:00:00+08:00');
+      const b = await h.run('offPeak');
+      const expected = Number((a.cost.cost + b.cost.cost).toFixed(6));
+      assert.equal(a.cost.cost, b.cost.cost * 2);
+      assert.equal(h.cost().totals.cost, expected);
+      assert.equal(h.cost().tier, 'mixed');
+      assert.equal(h.cost({ tier: 'peak' }).totals.cost, a.cost.cost * 2);
+      assert.equal(h.cost({ tier: 'peak' }).tier, 'peak');
+      const restored = await createHarness({
+        root: path.join(base, 'cost-restore'), restore: h.snapshot(),
+        transport: async () => ({ message: { role: 'assistant', content: 'ok' } }),
+      });
+      assert.equal(restored.cost().totals.cost, expected);
+      const fork = await createHarness({
+        root: path.join(base, 'cost-fork'), restore: h.fork({ afterRound: 1 }),
+        transport: async () => ({ message: { role: 'assistant', content: 'ok' } }),
+      });
+      assert.equal(fork.cost().totals.cost, a.cost.cost);
+      assert.equal(fork.cost().tier, 'peak');
+      await fork.close();
+      restored.reset();
+      assert.equal(restored.cost().totals.cost, 0);
+      await restored.close();
+    } finally {
+      Date.now = now;
+      await h.close();
+    }
   });
 } finally {
   const failures = results.filter((item) => !item.ok).length;
