@@ -42,10 +42,10 @@
 | 项 | 值 |
 |---|---|
 | 文件 | 61 个（代码 19 + 库入口 1 + 配置/文档 10 + 测试 20 + 示例 7 + 工具与知识库样例 3） |
-| 行数 | 10683 行：代码+测试+示例 9622、文档 1061 |
+| 行数 | 11033 行：代码+测试+示例 9970、文档 1063 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 138 项（19 套），均无需 API key |
+| 自测项 | 145 项（19 套），均无需 API key |
 | 轨迹事件类型 | 21 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / (`compacted` / `audit_written` / `checkpoint` / `checkpoint_skipped` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -463,11 +463,13 @@ world.timerRuns;                    // { id, at, label, run, error? }
 | `memoryMode: 'auto'` | 每次 run 开始按输入召回 top-K（默认，与之前一致） |
 | `memoryMode: 'manual'` | 不自动召回，`memory_search` 等工具仍在，由模型自己查 |
 | `memoryMode: 'off'` | 记忆类工具一起消失，prompt 的能力段落也跟着消失 |
-| `memoryInjection: 'system'` | 召回写进 system prompt（默认） |
-| `memoryInjection: 'user-prefix'` | 召回作为 user 消息前缀，system 保持干净 |
+| `memoryInjection: 'system'` | 默认模板且启用记忆工具时，将本轮召回写进 system prompt（默认）；显式 `system`（含 `''` 或 `messages` 中的 `system`）保留原系统文本，不自动拼接召回 |
+| `memoryInjection: 'user-prefix'` | 召回作为本轮 user 消息前缀，system 保持干净 |
 | `memoryInjection: 'none'` | 召回结果只记录，不注入 |
 
-可观测性：每次 run 都记 `memory_recall`（query / mode / injection / hits 含分数）、每次模型调用前记 `context`（messages 数 + 字符数，用来对比上下文压缩前后），run 结果里带 `recall`。
+需要同时保留角色人设与自动召回时，请使用 `systemAppend`（在默认模板后追加人设）或显式指定 `memoryInjection: 'user-prefix'`。
+
+可观测性：每次 run 都记 `memory_recall`（`query` / `mode` / `injection` / `injected` / `target` / `hits` 含分数）、每次模型调用前记 `context`（messages 数 + 字符数，用来对比上下文压缩前后），run 结果里带 `recall`（含 `injected` 与本轮实际 `target`：`system` / `user-prefix` / `none`，仅表示本轮是否新注入，不能据此推断模型已读）。
 
 **只读观察者与可改写钩子是分开的**：`observe.*` 拿到深拷贝，改它不影响实验，抛错只记 `observer_error`；能改变执行与数据的是 `beforeTool` / `afterTool` 两个可写钩子。`beforeTool` 名字在 `observe` 里也存在，但那是只读通知。
 
@@ -749,7 +751,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 | 事件 | 关键字段 |
 |---|---|
 | `run_start` | `model` / `temperature` / `seed` / `virtual_now` / `real_started_at` / `maxRounds` / `maxModelCalls` / `tools` / `memory_mode` / `memory_injection` / `before_tool` / `after_tool` / `log_requests` |
-| `memory_recall` | `query` / `mode` / `injection` / `hits`（含 `score`） |
+| `memory_recall` | `query` / `mode` / `injection` / `injected`（本轮是否新注入）/ `target`（本轮实际注入位置 `system` / `user-prefix` / `none`）/ `hits`（含 `score`） |
 | `context` | `round` / `messages`（条数）/ `chars`（字符数）/ `virtual_now`，每次模型调用前记一条 |
 | `observer_error` | `kind` / `message`：观察者抛错，不影响实验 |
 | `request` | `messages`（实际发出的完整消息）/ `tools`（工具声明）/ `model` / `temperature`；仅在 `logRequests: true` 时出现，**不含 key 与鉴权头** |
@@ -770,7 +772,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-19 套 / 138 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+19 套 / 145 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 发版前另跑 `npm run check:docs`（不在 `npm test` 里，因为要重跑全部套件数项数，约 2 分钟）：核对版本与 tag、规模数字、轨迹事件数量、目录树、示例索引、相对链接、「已知限制」里可机检的断言。
 

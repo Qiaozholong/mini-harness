@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHarness } from '../src/sdk.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +37,31 @@ const cleanEnv = () => {
 
 const runCli = (args, cwd = ROOT) =>
   spawnSync(process.execPath, ['src/index.mjs', ...args], { cwd, encoding: 'utf8', env: cleanEnv(), timeout: 60000 });
+
+const preloadPath = path.join(base, 'fake-fetch-preload.mjs');
+await fs.writeFile(
+  preloadPath,
+  [
+    'globalThis.fetch = async () =>',
+    '  new Response(',
+    '    JSON.stringify({',
+    '      choices: [{ message: { role: "assistant", content: "CLI_OK" }, finish_reason: "stop" }],',
+    '      usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 },',
+    '    }),',
+    '    { status: 200, headers: { "content-type": "application/json" } },',
+    '  );',
+  ].join('\n'),
+  'utf8',
+);
+
+const runCliOffline = (args, { input } = {}) =>
+  spawnSync(process.execPath, ['--import', pathToFileURL(preloadPath).href, 'src/index.mjs', ...args], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    input,
+    env: { ...cleanEnv(), DEEPSEEK_API_KEY: 'offline-test-key', DEEPSEEK_BASE_URL: 'http://offline.invalid' },
+    timeout: 60000,
+  });
 
 try {
   // ① CLI 不再自己装配组件
@@ -136,6 +161,52 @@ try {
     const logs = await fs.readdir(path.join(root, 'logs')).catch(() => []);
     assert.deepEqual(logs, [], `不该产生轨迹文件：${logs.join(',')}`);
     return '退出码 1，logs/ 未创建';
+  });
+
+  // ⑥ 离线假 fetch：普通 CLI 单次输出 run.answer，--json 返回结构化结果
+  await check('⑥ 离线假 fetch：普通 CLI 单次输出 assistant> CLI_OK，--json 返回结构化结果', async () => {
+    const rootNormal = path.join(base, 'cli-normal');
+    await fs.mkdir(rootNormal, { recursive: true });
+    const normal = runCliOffline(['--root', rootNormal, '--task', 'hello']);
+    assert.equal(normal.status, 0, `普通 CLI 退出码 ${normal.status}：${normal.stderr}`);
+    assert.ok(normal.stdout.includes('assistant> CLI_OK'), `普通输出未打印 answer：${normal.stdout}`);
+    assert.equal(normal.stdout.includes('[object Object]'), false, `普通输出出现 [object Object]：${normal.stdout}`);
+    assert.ok(normal.stdout.includes('[出口] status=done'), '普通输出缺少出口报告');
+
+    const rootJson = path.join(base, 'cli-json');
+    await fs.mkdir(rootJson, { recursive: true });
+    const asJson = runCliOffline(['--root', rootJson, '--task', 'hello', '--json']);
+    assert.equal(asJson.status, 0, `--json 退出码 ${asJson.status}：${asJson.stderr}`);
+    const parsed = JSON.parse(asJson.stdout);
+    assert.equal(parsed.status, 'done');
+    assert.equal(parsed.answer, 'CLI_OK');
+    return '普通输出=CLI_OK，--json.answer=CLI_OK';
+  });
+
+  // ⑦ 离线假 fetch：REPL 与 SDK run 契约保持不变
+  await check('⑦ 离线假 fetch：REPL 输出正常且 SDK/session 契约不变', async () => {
+    const rootRepl = path.join(base, 'cli-repl');
+    await fs.mkdir(rootRepl, { recursive: true });
+    const repl = runCliOffline(['--root', rootRepl, '--repl'], { input: 'hello\n/exit\n' });
+    assert.equal(repl.status, 0, `REPL 退出码 ${repl.status}：${repl.stderr}`);
+    assert.ok(repl.stdout.includes('assistant> CLI_OK'), `REPL 未打印 answer：${repl.stdout}`);
+    assert.equal(repl.stdout.includes('[object Object]'), false, 'REPL 不应出现 [object Object]');
+
+    const rootSdk = path.join(base, 'sdk-contract');
+    await fs.mkdir(rootSdk, { recursive: true });
+    const harness = await createHarness({
+      root: rootSdk,
+      silent: true,
+      transport: async () => ({ message: { role: 'assistant', content: 'SDK_OK' }, usage: { total_tokens: 4 } }),
+    });
+    const sdkResult = await harness.run('hi');
+    assert.equal(typeof sdkResult, 'object');
+    assert.equal(sdkResult.answer, 'SDK_OK');
+    const sessionAnswer = await harness.session.run('hi again');
+    assert.equal(typeof sessionAnswer, 'string');
+    assert.equal(sessionAnswer, 'SDK_OK');
+    await harness.close();
+    return 'REPL=CLI_OK，harness.run 返回对象，session.run 返回字符串';
   });
 } finally {
   const failures = results.filter((item) => !item.ok).length;

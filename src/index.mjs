@@ -250,15 +250,15 @@ async function main() {
   }
 
   if (args.task && !args.repl) {
-    const answer = await harness.run(args.task);
+    const run = await harness.run(args.task);
 
     if (args.json) {
-      console.log(JSON.stringify(session.lastRun, null, 2));
+      console.log(JSON.stringify(run, null, 2));
       await harness.close();
       return;
     }
 
-    console.log(`\nassistant> ${answer}`);
+    console.log(`\nassistant> ${run.answer}`);
     printRunReport(session);
     await harness.close();
     return;

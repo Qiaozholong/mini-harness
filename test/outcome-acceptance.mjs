@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Metrics } from '../src/metrics.mjs';
+import { Metrics, diffCounts } from '../src/metrics.mjs';
+import { createHarness } from '../src/sdk.mjs';
 import { createRng } from '../src/random.mjs';
 import { Trace } from '../src/trace.mjs';
 import { ToolRegistry } from '../src/tools/registry.mjs';
@@ -224,6 +225,84 @@ try {
     assert.equal(stats.no_such_tool.callFailed, 1);
     assert.deepEqual(stats.no_such_tool.outcomes, { unknown_tool: 1 });
     return 'flaky: 注入 1 / 异常 0；no_such_tool: 注入 0 / 异常 1';
+  });
+
+  // ---------- ⑩ Metrics.counts() 隔离嵌套 outcomes ----------
+  await check('⑩ Metrics.counts() 隔离嵌套 outcomes：同工具多次/不同 outcome/新工具增量与累计准确', () => {
+    const metrics = new Metrics();
+    const step = (tool, outcome, ok = true, callOk = true) => {
+      const before = metrics.counts();
+      metrics.recordTool({ round: 1, tool, ok, outcome, callOk, elapsedMs: 1, content: '{}' });
+      const delta = diffCounts(before, metrics.counts());
+      return Object.fromEntries(delta.toolStats.map((item) => [item.tool, item.outcomes]));
+    };
+
+    const d1 = step('a', 'success');
+    const d2 = step('a', 'success');
+    const d3 = step('b', 'success');
+    const d4 = step('a', 'call_error', false, false);
+
+    assert.deepEqual(d1, { a: { success: 1 } }, `第 1 次 a 增量不对：${JSON.stringify(d1)}`);
+    assert.deepEqual(d2, { a: { success: 1 } }, `第 2 次 a 增量不对（嵌套 outcomes 共享引用）：${JSON.stringify(d2)}`);
+    assert.deepEqual(d3, { b: { success: 1 } }, `新工具 b 增量不对：${JSON.stringify(d3)}`);
+    assert.deepEqual(d4, { a: { call_error: 1 } }, `同工具不同 outcome 增量不对：${JSON.stringify(d4)}`);
+
+    const totals = Object.fromEntries(metrics.toolStats().map((item) => [item.tool, item.outcomes]));
+    assert.deepEqual(totals, { a: { success: 2, call_error: 1 }, b: { success: 1 } });
+    return 'a/a/b/a(error) 单次增量与累计 outcomes 均准确';
+  });
+
+  // ---------- ⑪ 跨 run 同工具、不同 outcome 与新工具 ----------
+  await check('⑪ 跨 run 统计：同工具复调、不同 outcome 与新工具的 result.toolStats.outcomes 准确', async () => {
+    const runRoot = path.join(base, 'cross-run-outcomes');
+    await fs.mkdir(path.join(runRoot, 'tools'), { recursive: true });
+    await fs.mkdir(path.join(runRoot, 'kb'), { recursive: true });
+    await fs.writeFile(
+      path.join(runRoot, 'tools', 'probe.json'),
+      JSON.stringify({ name: 'probe', description: '探针', latencyMs: 0, sequence: [{ n: 1 }, { n: 2 }], onExhausted: 'error' }),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(runRoot, 'tools', 'flaky.json'),
+      JSON.stringify({ name: 'flaky', description: '故障', latencyMs: 0, failRate: 1, response: { ok: true } }),
+      'utf8',
+    );
+
+    const call = (id, name) => ({ id, type: 'function', function: { name, arguments: '{}' } });
+    let turn = 0;
+    const harness = await createHarness({
+      root: runRoot,
+      silent: true,
+      disableBuiltins: true,
+      tools: ['probe', 'flaky'],
+      transport: async (req) => {
+        const lastUserIdx = req.messages.map((m) => m.role).lastIndexOf('user');
+        const toolMsgs = req.messages.slice(lastUserIdx + 1).filter((m) => m.role === 'tool');
+        if (!toolMsgs.length) {
+          turn += 1;
+          if (turn === 1) return { message: { role: 'assistant', content: '', tool_calls: [call('c1', 'probe')] }, usage: { total_tokens: 5 } };
+          if (turn === 2) return { message: { role: 'assistant', content: '', tool_calls: [call('c2', 'probe'), call('c3', 'flaky')] }, usage: { total_tokens: 5 } };
+          return { message: { role: 'assistant', content: '', tool_calls: [call('c4', 'probe')] }, usage: { total_tokens: 5 } };
+        }
+        return { message: { role: 'assistant', content: `done-${turn}` }, usage: { total_tokens: 3 } };
+      },
+    });
+
+    const r1 = await harness.run('run1');
+    const r2 = await harness.run('run2');
+    const r3 = await harness.run('run3');
+
+    const mapOutcomes = (stats) => Object.fromEntries(stats.map((item) => [item.tool, item.outcomes]));
+    assert.deepEqual(mapOutcomes(r1.toolStats), { probe: { ok: 1 } });
+    assert.deepEqual(mapOutcomes(r2.toolStats), { probe: { ok: 1 }, flaky: { induced_fault: 1 } });
+    assert.deepEqual(mapOutcomes(r3.toolStats), { probe: { call_error: 1 } });
+    assert.deepEqual(mapOutcomes(harness.stats().toolStats), {
+      probe: { ok: 2, call_error: 1 },
+      flaky: { induced_fault: 1 },
+    });
+
+    await harness.close();
+    return '3 次 run 单次与累计 outcomes 全部对齐';
   });
 } finally {
   const failures = results.filter((item) => !item.ok).length;
