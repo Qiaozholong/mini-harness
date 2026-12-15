@@ -203,7 +203,7 @@ export class Metrics {
     return {
       llmCalls: this.llmCalls,
       usage: { ...this.usage },
-      tools: new Map([...this.tools].map(([name, entry]) => [name, { ...entry }])),
+      tools: new Map([...this.tools].map(([name, entry]) => [name, { ...entry, outcomes: { ...entry.outcomes } }])),
     };
   }
 

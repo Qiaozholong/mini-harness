@@ -243,7 +243,7 @@ export class AgentSession {
     return null;
   }
 
-  #systemPrompt(userInput) {
+  #systemPrompt(userInput, recallOverride = null) {
     const explicit = this.#explicitSystem();
     const injectIntoSystem = this.autoRecall && this.memoryInjection === 'system';
 
@@ -253,7 +253,7 @@ export class AgentSession {
         : buildSystemPrompt({
             cfg: this.cfg,
             tools: this.registry.names(),
-            recall: injectIntoSystem && userInput ? this.memory.search(userInput, this.cfg.memoryTopK) : [],
+            recall: injectIntoSystem ? (recallOverride ?? (userInput ? this.memory.search(userInput, this.cfg.memoryTopK) : [])) : [],
             kbSummary: this.kbIndexEnabled ? this.kb.indexSummary() : '',
             memoryTools: this.registry.has('memory_write'),
             kbTools: this.registry.has('kb_search'),
@@ -340,10 +340,18 @@ export class AgentSession {
     const baseDecisions = this.metrics.decisions.length;
     const baseToolCalls = this.metrics.toolCalls.length;
 
-    // 自动召回：只有 auto 模式做；注入位置决定放 system、放 user 前缀，还是不注入
+    // 自动召回：只有 auto 模式做；实际注入位置单独判定（仅代表本轮新注入，不推断模型已读）
     const recallHits = !this.halted && this.autoRecall ? this.memory.search(userInput, this.cfg.memoryTopK) : [];
+    const recallTarget = !recallHits.length
+      ? 'none'
+      : this.memoryInjection === 'user-prefix'
+        ? 'user-prefix'
+        : this.memoryInjection === 'system' && this.#explicitSystem() === null && this.registry.has('memory_write')
+          ? 'system'
+          : 'none';
+    const recallInjected = recallTarget !== 'none';
     const prefixBlock =
-      this.autoRecall && this.memoryInjection === 'user-prefix' && recallHits.length
+      recallTarget === 'user-prefix'
         ? `相关记忆（自动召回，仅供参考）：\n${recallHits.map((hit) => `- ${hit.text}`).join('\n')}\n\n`
         : '';
     const virtualStart = this.world?.now ?? null;
@@ -379,6 +387,8 @@ export class AgentSession {
         recall: {
           mode: this.memoryMode,
           injection: this.memoryInjection,
+          injected: recallInjected,
+          target: recallTarget,
           hits: recallHits.map((hit) => ({ id: hit.id, score: hit.score, text: hit.text, tags: hit.tags })),
         },
         virtualTime: { start: virtualStart, end: this.world?.now ?? null },
@@ -403,7 +413,7 @@ export class AgentSession {
 
     // 每次 run 都重建 system prompt：刚写入的记忆/工具，这一轮就能看到
     if (this.#explicitSystem() === null) {
-      this.messages[0] = { role: 'system', content: this.#systemPrompt(userInput) };
+      this.messages[0] = { role: 'system', content: this.#systemPrompt(userInput, recallHits) };
     }
     this.messages.push({ role: 'user', content: `${prefixBlock}${userInput}` });
 
@@ -411,6 +421,8 @@ export class AgentSession {
       query: userInput,
       mode: this.memoryMode,
       injection: this.memoryInjection,
+      injected: recallInjected,
+      target: recallTarget,
       hits: recallHits.map((hit) => ({ id: hit.id, score: hit.score, text: hit.text, tags: hit.tags })),
     });
     this.#notify('beforeRun', {
