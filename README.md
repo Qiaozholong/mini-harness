@@ -35,17 +35,17 @@
 ## 当前状态
 
 > 本节讲「现在到哪一步」，用法见下面各章。
-> 最后更新：2026-12-14 · 版本 `0.16.1`（`package.json`）
+> 最后更新：2026-12-15 · 版本 `0.16.2`（`package.json`）
 
 ### 规模
 
 | 项 | 值 |
 |---|---|
 | 文件 | 61 个（代码 19 + 库入口 1 + 配置/文档 10 + 测试 20 + 示例 7 + 工具与知识库样例 3） |
-| 行数 | 10579 行：代码+测试+示例 9534、文档 1045 |
+| 行数 | 10683 行：代码+测试+示例 9622、文档 1061 |
 | 运行时依赖 | **0**，只用 Node 标准库；Node ≥ 20.6，实测 v24.16.0 |
 | 暴露给模型的工具 | 9 个（内置 7 + 黑盒示例 2） |
-| 自测项 | 135 项（19 套），均无需 API key |
+| 自测项 | 138 项（19 套），均无需 API key |
 | 轨迹事件类型 | 21 种（`run_start` / `request` / `assistant` / `tool_result` / `tool_blocked` / `tool_rewritten` / `tool_deferred` / `tool_deferred_decided` / `memory_recall` / `context` / (`compacted` / `audit_written` / `checkpoint` / `checkpoint_skipped` / `llm_error` / `intervention_error` / `observer_error` / `budget_exhausted` / `max_rounds` / `run_end` / `tool_load_error`） |
 
 ### 能力矩阵
@@ -211,7 +211,8 @@ await h.close();
 | `disableBuiltins` | 不加载内置工具（记忆 / 知识库 / `tool_create`） |
 | `disableMemoryRecall` | 关闭自动记忆召回（system prompt 里注明「本次实验关闭了自动召回」） |
 | `disableKbIndex` | system prompt 不含知识库索引 |
-| `maxModelCalls` | 整场实验共享的模型调用预算；耗尽后不再发请求、`status=budget_exhausted` 且会话置为 halted |
+| `maxModelCalls` | 本地模型请求上限，跨 run 累计，`reset()` 清零 |
+| `budget` | 显式传入 `{ limit, used }` 共享计数，`reset()` 保留外部用量 |
 | `beforeTool` | 执行前的策略钩子（allow / veto / rewrite），见下一节 |
 | `deferResolver` | `beforeTool` 返回 `defer` 时的决策解析器：`async ({tool,args,callId,round,reason}) => ({approve, reason})`（issue #5） |
 | `afterTool` | 工具返回干预点，见下一节 |
@@ -221,6 +222,19 @@ await h.close();
 | `memoryInjection` | 召回注入位置：`system`（默认）/ `user-prefix` / `none` |
 | `observe` | 只读观察者：`beforeRun` / `afterRun` / `beforeModel` / `afterModel` / `beforeTool` / `afterTool` / `beforeMemoryWrite` / `afterMemoryRecall` / `onError`（拿到深拷贝，抛错只记 `observer_error`，不中断实验） |
 | `logRequests` | 把实际发出的 messages + 工具声明 + 模型与采样参数写进轨迹（`request` 事件） |
+
+`h.budget()` 返回六个字段。外部共享预算的 `used` 包括其他实例消耗的额度。
+
+| 字段 | 含义 |
+|---|---|
+| `limit` | 请求次数上限，无上限时为 `null` |
+| `used` | 当前预算已使用的请求次数 |
+| `remaining` | 剩余次数，最低为 0，无上限时为 `null` |
+| `halted` | 有上限且 `used >= limit` 时立即为 `true` |
+| `shared` | 仅在显式传入外部 `budget` 对象时为 `true` |
+| `localUsed` | 本会话累计的请求次数，随快照恢复，重置后清零 |
+
+有上限时，`result.budget` 记录 run 结束时的这六个字段，无上限时为 `null`。最后一次额度恰好完成任务时，`status` 仍为 `done`，同时 `budget.halted` 已为 `true`。若额度没有补充，下次 `run()` 返回 `budget_exhausted`，不再调用 transport。
 
 返回值上的方法：`run(task)` / `reset()` / `stats()` / `budget()` / `tools()` / `toolNames()` / `history()` / `memoryFacts(limit)` / `remember(text, tags)` / `kbFiles()` / `snapshot()` / `fork({afterRound})` / `restored` / `export()` / `close()`，以及 `session` / `registry` / `memory` / `kb` / `trace` / `metrics` 本体。
 
@@ -367,7 +381,7 @@ const h3 = await createHarness({ root: 'run-3', restore: fork, beforeTool: 策�
 | `rng` | **当前抽样位置**（不只是 seed），恢复后随机流接着走 |
 | `memory.records` | 记忆整库，恢复时写回新 root 的 `facts.jsonl` |
 | `metrics` | 累计工具次数、token、thinking/outputs/decisions/toolCalls |
-| `session.sharedBudget` | 共享预算按值保存。恢复后默认独立计数，传入同一个 `budget` 对象才能继续共享。显式传入新预算或 `maxModelCalls` 时按新配置执行。旧快照若标记耗尽却缺少对应额度，必须显式指定预算才能恢复 |
+| `session.sharedBudget` | 共享预算按值保存。恢复后默认继承上限与累计用量，独立计数（`shared: false`），`reset()` 清零该副本。传入同一个 `budget` 对象才能继续共享。显式传入新预算或 `maxModelCalls` 时按新配置执行。旧快照若标记耗尽却缺少对应额度，必须显式指定预算才能恢复 |
 | `tools.instanceState` | 模块工具的 `ctx.state`，只存可无损往返 JSON 的数据。不要存密钥、连接或函数；无法序列化时手动快照报错，自动检查点跳过 |
 | `tools.sequenceCounters` | 每条声明式工具的调用计数器断点 |
 | `config` | 模型、温度、轮次上限、预算、召回与知识库开关、白名单、system 文本 |
@@ -528,7 +542,7 @@ CLI 侧同样有：每次 run 后打印出口摘要块，`--json` 直接吐结�
 
 | 概念 | 边界 | 影响什么 |
 |---|---|---|
-| **session** | 一次 `createHarness()` 的生命周期 | 持有消息历史、`Metrics` 累计、模型调用预算计数、`halted` 标志、轨迹文件 |
+| **session** | 一次 `createHarness()` 的生命周期 | 持有消息历史、`Metrics` 累计、模型调用预算计数、由预算派生的 `halted` 状态、轨迹文件 |
 | **run** | 一次 `run(task)` 调用 | 追加 1 条 user 消息 + 1..`maxRounds` 轮；返回的指标是**计数快照差**（本次 run 的增量） |
 | **round** | 一次模型调用及其后续工具执行 | 决定 `response` 数组的轮换下标（旧语义）；`sequence` 用的是**调用次数**而非 round |
 | **reset()** | 手动重置 | 清空消息（回到 system + 初始 messages）、清 `Metrics`、清零本地 `modelCalls`，共享预算保持不变；**保留**记忆库、知识库、`tools/` 与已写好的轨迹文件 |
@@ -756,7 +770,7 @@ harness 会把它写进 `tools/<name>.json` 并立即生效，下一轮就能调
 
 ## 自测覆盖
 
-19 套 / 135 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
+19 套 / 138 项，**全部离线、不需要 API key**。逐套清单、判据与惯例见 [docs/ACCEPTANCE.md](./docs/ACCEPTANCE.md)。
 
 发版前另跑 `npm run check:docs`（不在 `npm test` 里，因为要重跑全部套件数项数，约 2 分钟）：核对版本与 tag、规模数字、轨迹事件数量、目录树、示例索引、相对链接、「已知限制」里可机检的断言。
 
