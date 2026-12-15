@@ -71,9 +71,8 @@ export async function createHarness(options = {}) {
   const pricing = options.pricing ?? null;
   // 跨实例共享预算：{ used, limit } 对象，多个 harness 共用一份计数
   // 快照保存的是额度与用量，不与原实例共享引用；显式指定预算时按新配置执行。
-  const budget = options.budget === undefined && options.maxModelCalls === undefined
-    ? structuredClone(restore?.session?.sharedBudget ?? null)
-    : options.budget ?? null;
+  const budget = options.budget ?? null;
+  const restoreBudget = options.budget === undefined && options.maxModelCalls === undefined;
   const logRequests = options.logRequests === true;
 
   // ---- B：世界与虚拟时钟（每实例一份，工具通过 ctx.world 拿到同一个） ----
@@ -143,6 +142,12 @@ export async function createHarness(options = {}) {
     const unknown = registry.unknownWhitelistNames();
     if (unknown.length) {
       const details = unknown.map((name) => {
+        if (registry.disabledMemoryTools.has(name)) {
+          const reason = memorySource === 'derived' && restoreCfg.memoryToolsEnabled === undefined
+            ? '旧快照无法判断记忆模式，已按 off 处理'
+            : "memoryMode: 'off' 已禁用记忆工具";
+          return `${name}（${reason}；要保留工具请显式传 memoryMode: 'manual'）`;
+        }
         const failure = registry.loadErrors.find((item) => String(item.file).includes(name));
         return failure ? `${name}（加载失败：${failure.error}）` : `${name}（没有对应的工具文件）`;
       });
@@ -187,8 +192,11 @@ export async function createHarness(options = {}) {
     else if (options.system !== undefined || options.systemAppend !== undefined) history[0] = session.messages[0];
     session.messages = history;
     session.modelCalls = Number(restore.session?.modelCalls) || 0;
+    if (restoreBudget && restore.session?.sharedBudget) {
+      session.restoreBudget(restore.session.sharedBudget);
+    }
     // 旧版可能只留下 halted，无法根据本地计数还原已耗尽的共享预算。
-    if (restore.session?.halted && !session.halted && options.budget === undefined && options.maxModelCalls === undefined) {
+    if (restore.session?.halted && !session.halted && restoreBudget) {
       throw new Error('旧快照标记预算已耗尽，但缺少对应额度。请显式提供 budget 或 maxModelCalls。');
     }
 

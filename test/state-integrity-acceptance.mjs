@@ -349,6 +349,74 @@ try {
     }
   });
 
+  await check('#30 恢复后 reset 清零独立预算，保留外部共享预算', async () => {
+    for (const shared of [true, false]) {
+      let calls = 0;
+      const transport = async () => { calls++; return answer('ok'); };
+      const budget = { limit: 1, used: 1 };
+      const src = await createHarness({
+        root: await mkRoot('src-' + shared), silent: true, transport,
+        ...(shared ? { budget } : { maxModelCalls: 1 }),
+      });
+      await src.run('spend');
+      const restore = src.snapshot();
+      const dst = await createHarness({ root: await mkRoot('dst-' + shared), restore, silent: true, transport });
+      const before = calls;
+      assert.equal((await dst.run('blocked')).status, 'budget_exhausted');
+      assert.equal(calls, before);
+      dst.reset();
+      assert.deepEqual(dst.budget(), { limit: 1, used: 0, remaining: 1, halted: false, shared: false, localUsed: 0 });
+      assert.equal((await dst.run('resume')).status, 'done');
+      assert.equal(calls, before + 1);
+      if (shared) {
+        assert.equal(restore.session.sharedBudget.used, 1);
+        const linked = await createHarness({ root: await mkRoot('linked'), restore, budget, silent: true, transport });
+        linked.reset();
+        assert.equal(linked.budget().shared, true);
+        assert.equal(budget.used, 1);
+        assert.equal((await linked.run('blocked')).status, 'budget_exhausted');
+        assert.equal(calls, before + 1);
+        await linked.close();
+      }
+      await src.close();
+      await dst.close();
+    }
+  });
+
+  await check('#31 旧快照白名单提示记忆工具被禁用，显式 manual 可恢复', async () => {
+    const transport = async () => answer('ok');
+    const src = await createHarness({
+      root: await mkRoot('old-list'), memoryMode: 'manual', tools: ['memory_search'], silent: true, transport,
+    });
+    await src.run('hello');
+    const restore = src.snapshot();
+    await src.close();
+    delete restore.config.memoryMode;
+    delete restore.config.memoryInjection;
+    delete restore.config.memoryToolsEnabled;
+    const opts = { root: await mkRoot('old-list-dst'), restore, silent: true, transport };
+    await assert.rejects(createHarness(opts), /memory_search.*旧快照.*off.*memoryMode: 'manual'/);
+    const dst = await createHarness({ ...opts, memoryMode: 'manual' });
+    assert.deepEqual(dst.toolNames(), ['memory_search']);
+    await dst.close();
+  });
+
+  await check('#32 最后一次请求可正常完成，额度用尽立即 halted', async () => {
+    let calls = 0;
+    const h = await createHarness({
+      root: await mkRoot('last-call'), maxModelCalls: 1, silent: true,
+      transport: async () => { calls++; return answer('ok'); },
+    });
+    const last = await h.run('last');
+    assert.equal(last.status, 'done');
+    assert.deepEqual(last.budget, { limit: 1, used: 1, remaining: 0, halted: true, shared: false, localUsed: 1 });
+    assert.deepEqual(h.budget(), last.budget);
+    assert.equal(calls, 1);
+    assert.equal((await h.run('blocked')).status, 'budget_exhausted');
+    assert.equal(calls, 1);
+    await h.close();
+  });
+
   await check('恢复时新预算允许继续，原预算仍阻止请求', async () => {
     let calls = 0;
     const src = await createHarness({ root: await mkRoot('spent'), budget: { limit: 1, used: 1 }, transport: async () => answer('ok') });
@@ -357,7 +425,7 @@ try {
       root: await mkRoot('same'), restore: src.snapshot(), transport: async () => answer('unexpected'),
     });
     assert.equal((await same.run('stop again')).status, 'budget_exhausted');
-    assert.deepEqual(same.budget(), src.budget());
+    assert.deepEqual(same.budget(), { ...src.budget(), shared: false });
     await same.close();
     const legacy = src.snapshot();
     delete legacy.session.sharedBudget;

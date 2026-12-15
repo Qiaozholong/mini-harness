@@ -24,6 +24,7 @@
 | `0.15.0` | 修 issue #21 / #22 / #23：`fork({afterRound})` 改用**每轮检查点**（跨 run 连续编号，缺检查点明确报错，不再「截断消息 + 套用最新状态」）；快照记录 `memoryMode` / `memoryInjection`，恢复优先「显式 > 快照 > 派生」，旧快照派生结果标 `*Source: derived`；`h.budget()` / `result.budget` / `export()` 统一读 `session.budgetInfo()`；新增 `checkpoint` / `checkpoint_skipped` 轨迹事件；验收 `state-integrity-acceptance.mjs`（12 项）；自测共 117 项 |
 | `0.16.0` | 结构性重构（行为不变）：CLI（`src/index.mjs`）改为走 `createHarness`，不再自建 Trace/Memory/Registry/Metrics/Session，SDK 顺带暴露 `config()` 与 `registry`/`memory`/`kb`/`metrics` 供 CLI 复用（#25）；`AgentSession` 支持 `{ config, deps }` 分组构造，扁平写法保持兼容，缺依赖时点名报错（#24）；验收 `cli-assembly-acceptance.mjs`（5 项）+ `session-shape-acceptance.mjs`（5 项）；自测共 127 项 |
 | `0.16.1` | 文档一致性检查分两档：`meta-acceptance` 增加「版本号三处一致」与「README 数字与验收表一致」（常驻 `npm test`，毫秒级）；新增 `scripts/check-docs.mjs`（`npm run check:docs`，发版前手动跑，覆盖规模数字、事件数量、目录树、示例索引、链接、「已知限制」机检项，并真跑一遍核项数）；自测共 129 项 |
+| `0.16.2` | #29（#21–#24）修复检查点分叉、记忆与提示词恢复、共享预算和工具状态，费用按 run 记账（135 项）。#30–#33 修复独立预算重置与旧快照记忆工具提示。行为变更：`halted` 在额度用尽时立即为真，最后一次请求仍可 `done`，有限额的 `result.budget` 增加 `halted` 和 `localUsed`。共 19 套 138 项 |
 
 ## 重新验证
 

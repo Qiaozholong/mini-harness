@@ -38,6 +38,7 @@ export class ToolRegistry {
     this.disableMemoryTools = Boolean(disableMemoryTools);
     this.disableBuiltins = Boolean(disableBuiltins);
     this.whitelist = Array.isArray(whitelist) ? new Set(whitelist) : null;
+    this.disabledMemoryTools = new Set();
     this.builtins = new Map();
     this.blackboxes = new Map();
     this.modules = new Map();
@@ -62,7 +63,10 @@ export class ToolRegistry {
         trace: this.trace,
       })) {
         // memoryMode: 'off' 时把记忆类工具一起收起来（prompt 的能力段落也会跟着消失）
-        if (this.disableMemoryTools && builtin.name.startsWith('memory_')) continue;
+        if (this.disableMemoryTools && builtin.name.startsWith('memory_')) {
+          this.disabledMemoryTools.add(builtin.name);
+          continue;
+        }
         this.builtins.set(builtin.name, builtin);
       }
     }

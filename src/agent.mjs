@@ -143,7 +143,14 @@ export class AgentSession {
     this.messages = this.#freshHistory('');
   }
 
-  // ---- 预算：支持跨实例共享的计数器（budgetRef） ----
+  // 快照里的累计用量可能包含其他实例的调用，不能用本地 modelCalls 替代。
+  #restoredBudget = null;
+
+  restoreBudget({ limit, used }) {
+    this.#restoredBudget = { limit, used };
+    this.budgetRef = this.#restoredBudget;
+  }
+
   /**
    * 对外统一的预算口径：执行判断、h.budget() 与导出都读这里，
    * 避免「共享预算下 result.budget 有额度、h.budget() 显示无限额」。
@@ -156,7 +163,7 @@ export class AgentSession {
       used,
       remaining: limit === null ? null : Math.max(0, limit - used),
       halted: this.halted,
-      shared: Boolean(this.budgetRef),
+      shared: Boolean(this.budgetRef) && this.budgetRef !== this.#restoredBudget,
       localUsed: this.modelCalls,
     };
   }
@@ -315,6 +322,7 @@ export class AgentSession {
     this.messages = this.#freshHistory('');
     this.lastRun = null;
     this.modelCalls = 0;
+    if (this.#restoredBudget) this.#restoredBudget.used = 0;
     // 检查点与全局轮次编号一起清空：reset 之后旧的轮次不再可 fork
     this.checkpoints = [];
     this.runNumber = 0;

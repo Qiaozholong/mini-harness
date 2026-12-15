@@ -21,6 +21,7 @@
 | Perennial 四项缺口 | `compact` / `audit` / 共享预算 / `at`·`every` | 0.14.0 | `integration-gaps-acceptance` |
 | 状态一致性（#21/#22/#23） | 轮次检查点分叉、记忆模式随快照恢复、预算口径统一 | 0.15.0 | `state-integrity-acceptance` |
 | 装配收敛（#24/#25） | CLI 走 SDK 单装配路径；AgentSession 支持 config/deps 分组 | 0.16.0 | `cli-assembly` / `session-shape` |
+| 状态恢复与计费（#29、#30–#33） | 修复检查点、记忆模式与工具状态恢复，费用按 run 记账，独立预算可重置，明确额度耗尽时机 | 0.16.2 | `state-integrity` / `cost` |
 
 ## 二、Project Perennial 联调（**四项缺口已补齐**，0.13–0.14）
 
